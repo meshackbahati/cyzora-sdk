@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (docs)
+
+- Documented the first withdrawal check (a new account's payouts are held about 24 hours,
+  `status: requested` with `hold_until`, sent automatically) and the withdrawal limits
+  (personal KES 50,000/day and 300,000/month, business KES 250,000/day; 403 above them).
+  No code change: payouts are returned as plain objects, so `hold_until` is already there.
+
 ## 1.2.0 (2026-11-27)
 
 - Charge and checkout `metadata` values are now sent as strings. The API only accepts

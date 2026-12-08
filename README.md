@@ -121,7 +121,18 @@ use `bankCode`, `accountNumber` and `accountName`, with bank codes from
 `listPayoutBanks()`.
 
 Payouts are final only when the `payout.paid` webhook arrives. The synchronous response
-usually says `processing`. The fee is taken from the remaining wallet balance, not from
+usually says `processing`.
+
+**First withdrawal check.** Until an account has had one payout paid, each payout is
+held for a fraud check (24 hours by default). The response says `requested` and carries
+`hold_until` (ISO time). The money is set aside at once; the payout then goes out by
+itself, so do not send it again. `payout.paid` or `payout.failed` tells you how it ends.
+
+**Withdrawal limits.** Personal accounts can send up to KES 50,000 a day and
+KES 300,000 a month; business accounts (sole proprietor or company) up to KES 250,000
+a day. Days and months run on Kenya time and count sub-accounts together. Over the
+limit the rail answers 403 with an error starting "This is above your withdrawal
+limit" that says how much is left. Nothing is taken. The fee is taken from the remaining wallet balance, not from
 the amount sent, and it depends on the destination and wallet. Preview it before sending:
 
 ```ts

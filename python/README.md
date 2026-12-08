@@ -170,6 +170,12 @@ in Settings. Until then the rail returns 403 with the code `raw_destination_disa
 Synchronous responses usually report `processing`, so a payout is settled only when the
 `payout.paid` webhook arrives.
 
+A new account's first payouts are held for a 24-hour fraud check: the response says
+`requested` with `hold_until`, and the payout goes out by itself, so don't resend it.
+Personal accounts can withdraw up to KES 50,000 a day and KES 300,000 a month, business
+accounts up to KES 250,000 a day (Kenya time). Above that the rail answers 403 and
+nothing is taken.
+
 ```python
 fee = client.payout_fee_preview(2500, "paybill", "collections")
 banks = client.list_payout_banks()
