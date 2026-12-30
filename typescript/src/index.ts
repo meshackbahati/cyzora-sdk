@@ -47,6 +47,36 @@ export interface SubsidiaryTransferParams {
   idempotencyKey?: string;
 }
 
+export interface DirectPaymentParams {
+  /** Amount in whole Kenyan shillings; fractions are refused, not rounded. */
+  amountKes: number;
+  /** Or supply exact cents instead of amountKes; must be a multiple of 100. */
+  amountCents?: number;
+  phone: string;
+  /** Name of the approved Till or Paybill to pay. Left out, the money goes to "main". */
+  channel?: string;
+  /** Your order or invoice number, up to 64 characters. */
+  accountRef?: string;
+  /** Your own note, up to 140 characters. */
+  description?: string;
+  /** Only the first 100 characters count on this endpoint. */
+  idempotencyKey?: string;
+}
+
+export interface ListDirectPaymentsParams {
+  /** pending | succeeded | failed | unconfirmed */
+  status?: string;
+  /** Search by reference, M-Pesa receipt, account_ref or the end of the phone number. */
+  q?: string;
+  channel?: string;
+  /** Created at or after this full timestamp, e.g. 2026-12-30T00:00:00Z. */
+  from?: string;
+  /** Created before this full timestamp. For the next page pass the last payment's created_at. */
+  before?: string;
+  /** 1 to 200, default 50. */
+  limit?: number;
+}
+
 export interface CheckoutParams {
   amountKes: number;
   accountRef?: string;
@@ -97,6 +127,8 @@ export const WebhookEvents = {
   ChargeExpired: 'charge.expired',
   PayoutPaid: 'payout.paid',
   PayoutFailed: 'payout.failed',
+  DirectPaymentSucceeded: 'direct_payment.succeeded',
+  DirectPaymentFailed: 'direct_payment.failed',
   WebhookTest: 'webhook.test',
 } as const;
 export type WebhookEvent = typeof WebhookEvents[keyof typeof WebhookEvents];
@@ -155,6 +187,16 @@ function payoutCents(amountKes: number, amountCents?: number): number {
     throw new CyzoraError('Payout amounts must be whole shillings (a multiple of 100 cents).');
   }
   if (cents < 1) throw new CyzoraError('Amount must be at least KES 1.');
+  return cents;
+}
+
+/** Direct payments are refused by the rail unless they are whole shillings, so nothing is rounded. */
+function directCents(amountKes: number, amountCents?: number): number {
+  const cents = amountCents !== undefined ? Number(amountCents) : Number(amountKes) * 100;
+  if (!Number.isInteger(cents) || cents % 100 !== 0) {
+    throw new CyzoraError('Direct payment amounts must be whole shillings (a multiple of 100 cents).');
+  }
+  if (cents < 100) throw new CyzoraError('Amount must be at least KES 1.');
   return cents;
 }
 
@@ -330,6 +372,53 @@ export class Cyzora {
 
   verifyTransaction(reference: string) {
     return this._request(`/transactions/verify/${encodeURIComponent(reference)}`);
+  }
+
+  /**
+   * Send an M-Pesa prompt that pays your own approved Till or Paybill (a channel).
+   * The money never enters the Cyzora wallet. Live keys only: there is no sandbox.
+   */
+  async createDirectPayment(p: DirectPaymentParams) {
+    const phone = normalizePhone(p.phone);
+    if (!phone) throw new CyzoraError('Enter a valid M-Pesa phone number (e.g. 0712 345 678).');
+    return this._request('/direct/payments', {
+      method: 'POST',
+      idempotencyKey: p.idempotencyKey,
+      body: {
+        amount: directCents(p.amountKes, p.amountCents),
+        phone,
+        ...(p.channel ? { channel: p.channel } : {}),
+        ...(p.accountRef ? { account_ref: String(p.accountRef).slice(0, 64) } : {}),
+        ...(p.description ? { description: String(p.description).slice(0, 140) } : {}),
+      },
+    });
+  }
+
+  /** Fetch a direct payment by id or reference. */
+  getDirectPayment(idOrReference: string) {
+    return this._request(`/direct/payments/${encodeURIComponent(idOrReference)}`);
+  }
+
+  /** List direct payments, newest first. Returns `{ payments: [...] }`. */
+  listDirectPayments(p: ListDirectPaymentsParams = {}) {
+    return this._request('/direct/payments', {
+      query: { status: p.status, q: p.q, channel: p.channel, from: p.from, before: p.before, limit: p.limit },
+    });
+  }
+
+  /** The Tills and Paybills you can be paid on. Returns `{ channels: [...] }`. */
+  listDirectChannels() {
+    return this._request('/direct/channels');
+  }
+
+  /** Whether direct payments are open, your credits, channels and today's totals. */
+  getDirectState() {
+    return this._request('/direct');
+  }
+
+  /** Direct payment totals for the last 7, 30 (default) or 90 days. */
+  getDirectInsights(days?: 7 | 30 | 90) {
+    return this._request('/direct/insights', { query: { days } });
   }
 
   /** Send money out of the platform balance to a mobile/till/paybill/bank destination. */

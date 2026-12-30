@@ -154,6 +154,43 @@ The same session can be opened in a popup without a server redirect:
 The popup callback is not proof of payment. If the customer closes it while a prompt is
 out, the payment may still succeed, so reconciliation must happen on the server.
 
+## Direct payments (to your own Till or Paybill)
+
+```ts
+const payment = await cyzora.createDirectPayment({
+  amountKes: 1500,
+  phone: "0712345678",
+  channel: "main",               // optional: "main" is the default
+  accountRef: "INV-1001",
+  idempotencyKey: "INV-1001",
+});
+await cyzora.getDirectPayment(payment.id);           // or payment.reference
+await cyzora.listDirectPayments({ status: "succeeded", from: "2026-12-30T00:00:00Z" });
+await cyzora.listDirectChannels();
+await cyzora.getDirectState();
+await cyzora.getDirectInsights(30);
+```
+
+The customer gets an M-Pesa prompt and the money goes straight to your own Till or
+Paybill, never into the Cyzora wallet. Each Till or Paybill is a *channel*. You add
+channels and buy credits in the dashboard; `listDirectChannels` lists the names you
+can use. A payment only works on a channel whose status is `approved`.
+
+- **Amounts are whole shillings.** Fractions are refused, not rounded.
+- **Live keys only.** There is no sandbox, so a test key gets `test_key_not_allowed`.
+- **Credits.** A paid prompt uses credits; a failed one uses none. `getDirectState`
+  returns `credits` and `credits_available` (credits less those held for prompts still waiting).
+- **Status** is `pending`, `succeeded`, `failed` or `unconfirmed`. `unconfirmed` means
+  M-Pesa never told us how it ended. It is not a failure, and no webhook is sent for it.
+- **Check the returned status.** When Safaricom refuses a prompt the rail answers 502
+  `provider_refused`. With an idempotency key the SDK retries, and the retry returns that
+  same payment with `status: failed` instead of an error. To prompt again, use a new key.
+- `listDirectPayments` returns `payments` and `listDirectChannels` returns `channels`,
+  each inside an object. `getDirectInsights` takes 7, 30 or 90 days.
+
+Webhook events are `direct_payment.succeeded` and `direct_payment.failed`. The body is the
+payment itself plus `event`. All codes: https://docs.cyzora.co.ke/#direct-payment-errors.
+
 ## Payouts
 
 ```ts
@@ -365,8 +402,8 @@ PAYOUT_MIN_CENTS;             // 3000
 ```
 
 The package also exports `Network`, `DestinationType`, `ChargeParams`,
-`CheckoutParams`, `PayoutParams`, `CyzoraOptions`, `WebhookEvent`, and the default
-`Cyzora` class. Payout amounts are validated inside `createPayout` and
+`CheckoutParams`, `PayoutParams`, `DirectPaymentParams`, `ListDirectPaymentsParams`,
+`CyzoraOptions`, `WebhookEvent`, and the default `Cyzora` class. Payout amounts are validated inside `createPayout` and
 `payoutFeePreview`.
 
 ## Test mode
@@ -375,7 +412,8 @@ Test keys start with `sk_test_`. The documented test phones are `254700000001`, 
 succeeds, `254700000002`, which fails for low balance, `254700000003`, which fails
 because the customer cancelled, and `254700000004`, which times out. Test webhooks are
 signed like live webhooks and carry `"livemode": false`. Test payouts are simulated,
-do not change balances, and are not listed by `GET /payouts`.
+do not change balances, and are not listed by `GET /payouts`. Direct payments have no test
+mode and refuse test keys.
 
 ## API surface
 
@@ -387,6 +425,12 @@ do not change balances, and are not listed by `GET /payouts`.
 | `exportCharges` | `GET /charges/export` |
 | `createCheckoutSession` | `POST /transactions/initialize` |
 | `verifyTransaction` | `GET /transactions/verify/:ref` |
+| `createDirectPayment` | `POST /direct/payments` |
+| `getDirectPayment` | `GET /direct/payments/:id` (id or reference) |
+| `listDirectPayments` | `GET /direct/payments` |
+| `listDirectChannels` | `GET /direct/channels` |
+| `getDirectState` | `GET /direct` |
+| `getDirectInsights` | `GET /direct/insights` |
 | `createPayout` | `POST /payouts` |
 | `getPayout` | `GET /payouts/:id` |
 | `listPayouts` | `GET /payouts` |

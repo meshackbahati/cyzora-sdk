@@ -127,3 +127,74 @@ test('errors expose the stable API code', async () => {
   });
   await assert.rejects(() => client.listPayoutChannels(), (e) => e instanceof CyzoraError && e.code === 'amount_too_small' && e.status === 400);
 });
+
+test('direct payment payload, channel and idempotency key', async () => {
+  const capture = {};
+  const client = clientWith('{"id":"dp_1","status":"pending"}', capture);
+  const payment = await client.createDirectPayment({
+    amountKes: 1500, phone: '0712345678', channel: 'shop-2', accountRef: 'x'.repeat(70),
+    description: 'y'.repeat(150), idempotencyKey: 'INV-1',
+  });
+  assert.equal(payment.status, 'pending');
+  assert.equal(capture.url, 'https://api.cyzora.co.ke/api/v1/direct/payments');
+  assert.equal(capture.init.method, 'POST');
+  assert.equal(capture.init.headers['Idempotency-Key'], 'INV-1');
+  assert.deepEqual(JSON.parse(capture.init.body), {
+    amount: 150000, phone: '254712345678', channel: 'shop-2', account_ref: 'x'.repeat(64), description: 'y'.repeat(140),
+  });
+
+  await client.createDirectPayment({ amountCents: 20000, phone: '0712345678' });
+  assert.deepEqual(JSON.parse(capture.init.body), { amount: 20000, phone: '254712345678' });
+});
+
+test('direct payments refuse bad amounts and phones before sending', async () => {
+  const capture = {};
+  const client = clientWith('{}', capture);
+  for (const bad of [{ amountKes: 1500.5 }, { amountKes: 0 }, { amountKes: -5 }, { amountKes: NaN }, { amountKes: 1, amountCents: 150 }]) {
+    await assert.rejects(() => client.createDirectPayment({ ...bad, phone: '0712345678' }), CyzoraError);
+  }
+  await assert.rejects(() => client.createDirectPayment({ amountKes: 100, phone: '12345' }), CyzoraError);
+  assert.equal(capture.url, undefined);
+});
+
+test('direct payment reads and webhook names', async () => {
+  const capture = {};
+  const base = 'https://api.cyzora.co.ke/api/v1/direct';
+  const client = clientWith('{"payments":[],"channels":[]}', capture);
+  assert.deepEqual((await client.listDirectPayments({ status: 'failed', q: 'INV 1', channel: 'main', from: '2026-12-30T00:00:00Z', limit: 10 })).payments, []);
+  assert.equal(capture.url, `${base}/payments?status=failed&q=INV+1&channel=main&from=2026-12-30T00%3A00%3A00Z&limit=10`);
+  await client.getDirectPayment('tzp_a/b');
+  assert.equal(capture.url, `${base}/payments/tzp_a%2Fb`);
+  await client.listDirectChannels();
+  assert.equal(capture.url, `${base}/channels`);
+  await client.getDirectState();
+  assert.equal(capture.url, base);
+  await client.getDirectInsights(7);
+  assert.equal(capture.url, `${base}/insights?days=7`);
+  await client.getDirectInsights();
+  assert.equal(capture.url, `${base}/insights`);
+  assert.equal(WebhookEvents.DirectPaymentSucceeded, 'direct_payment.succeeded');
+  assert.equal(WebhookEvents.DirectPaymentFailed, 'direct_payment.failed');
+});
+
+test('a refused direct prompt is retried with its key and comes back failed', async () => {
+  const replies = [
+    [502, '{"error":"Safaricom did not accept the prompt.","code":"provider_refused"}'],
+    [200, '{"id":"dp_1","status":"failed"}'],
+  ];
+  const seen = [];
+  const make = () => new Cyzora({
+    secretKey: 'sk_live_x',
+    fetchImpl: async (_url, init) => {
+      const [status, body] = replies[seen.push(init.headers['Idempotency-Key']) - 1];
+      return { ok: status < 400, status, text: async () => body };
+    },
+  });
+  const p = await make().createDirectPayment({ amountKes: 100, phone: '0712345678', idempotencyKey: 'INV-1' });
+  assert.equal(p.status, 'failed');
+  assert.deepEqual(seen, ['INV-1', 'INV-1']);
+
+  seen.length = 0; // without a key nothing is sent twice
+  await assert.rejects(() => make().createDirectPayment({ amountKes: 100, phone: '0712345678' }), (e) => e.code === 'provider_refused');
+  assert.equal(seen.length, 1);
+});

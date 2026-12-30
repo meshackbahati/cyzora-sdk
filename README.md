@@ -1,15 +1,15 @@
 # Cyzora SDK
 
 Client libraries for the **Cyzora** M-Pesa payment rail: charges (STK push), hosted
-checkout, payouts, wallets, exports and webhook verification. Available for
-**TypeScript/Node.js**, **Python**, **PHP** and **Go**.
+checkout, direct payments, payouts, wallets, exports and webhook verification. Available
+for **TypeScript/Node.js**, **Python**, **PHP** and **Go**.
 
 Full runnable examples are in [EXAMPLES.md](./EXAMPLES.md).
 
 > Amounts on the wire are **integer cents of whole shillings** (KES 2,500 → `250000`).
 > Charges and checkout sessions round odd cents up to the next shilling, while payouts
-> refuse amounts that are not a multiple of 100 cents. Every money-moving request
-> should carry an idempotency key, and the smallest payout is **KES 30**.
+> and direct payments refuse amounts that are not a multiple of 100 cents. Every
+> money-moving request should carry an idempotency key, and the smallest payout is **KES 30**.
 
 ## Install
 
@@ -102,6 +102,43 @@ Redirect URLs must use HTTPS except on localhost. Confirm payment with the webho
 popup with `https://checkout.cyzora.co.ke/inline.js`, and the browser callback must
 still be confirmed on the server.
 
+## Direct payments (to your own Till or Paybill)
+
+```ts
+const payment = await cyzora.createDirectPayment({
+  amountKes: 1500,
+  phone: "0712345678",
+  channel: "main",               // optional: "main" is the default
+  accountRef: "INV-1001",
+  idempotencyKey: "INV-1001",
+});
+await cyzora.getDirectPayment(payment.id);           // or payment.reference
+await cyzora.listDirectPayments({ status: "succeeded", from: "2026-12-30T00:00:00Z" });
+await cyzora.listDirectChannels();
+await cyzora.getDirectState();
+await cyzora.getDirectInsights(30);
+```
+
+The customer gets an M-Pesa prompt and the money goes straight to your own Till or
+Paybill, never into the Cyzora wallet. Each Till or Paybill is a *channel*. You add
+channels and buy credits in the dashboard; `listDirectChannels` lists the names you
+can use. A payment only works on a channel whose status is `approved`.
+
+- **Amounts are whole shillings.** Fractions are refused, not rounded.
+- **Live keys only.** There is no sandbox, so a test key gets `test_key_not_allowed`.
+- **Credits.** A paid prompt uses credits; a failed one uses none. `getDirectState`
+  returns `credits` and `credits_available` (credits less those held for prompts still waiting).
+- **Status** is `pending`, `succeeded`, `failed` or `unconfirmed`. `unconfirmed` means
+  M-Pesa never told us how it ended. It is not a failure, and no webhook is sent for it.
+- **Check the returned status.** When Safaricom refuses a prompt the rail answers 502
+  `provider_refused`. With an idempotency key the SDK retries, and the retry returns that
+  same payment with `status: failed` instead of an error. To prompt again, use a new key.
+- `listDirectPayments` returns `payments` and `listDirectChannels` returns `channels`,
+  each inside an object. `getDirectInsights` takes 7, 30 or 90 days.
+
+Webhook events are `direct_payment.succeeded` and `direct_payment.failed`. The body is the
+payment itself plus `event`. All codes: https://docs.cyzora.co.ke/#direct-payment-errors.
+
 ## Payouts (send money out)
 
 ```ts
@@ -183,11 +220,12 @@ against the raw bytes before trusting the payload, and reply with a 2xx status. 
 deliveries are retried after 10 seconds, 30 seconds, 2 minutes and 10 minutes.
 
 Events: `charge.succeeded`, `charge.failed`, `charge.expired`, `payout.paid`,
-`payout.failed` and `webhook.test`. The payloads are flat: `event`, `charge_id` or
-`payout_id`, `reference`, `amount`, `status`, `account_ref`, `metadata`, `livemode`, and
+`payout.failed`, `direct_payment.succeeded`, `direct_payment.failed` and
+`webhook.test`. The payloads are flat: `event`, `charge_id` or `payout_id`, `reference`, `amount`, `status`, `account_ref`, `metadata`, `livemode`, and
 `mpesa_receipt` or `transaction_id` where applicable. There is no `data` wrapper.
 `charge.failed` covers failures, timeouts and cancellations; a checkout retry is
-indicated by `retryable: true`.
+indicated by `retryable: true`. Direct payment events carry the direct payment object
+(`id`, `reference`, `channel`, `credits`, ...) plus `event`.
 
 ```ts
 // Express — mount a raw body parser on the webhook route
@@ -246,7 +284,8 @@ Test keys start with `sk_test_` and use the same endpoints without moving real m
 The documented test phones are `254700000001` (succeeds), `254700000002` (low balance),
 `254700000003` (cancelled) and `254700000004` (no PIN, timeout). Test webhooks are
 signed and carry `"livemode": false`. Test payouts are simulated, do not change the
-balance, and are not listed by `GET /payouts`.
+balance, and are not listed by `GET /payouts`. Direct payments have no test mode and
+refuse test keys.
 
 ## API surface (all languages)
 
@@ -258,6 +297,12 @@ balance, and are not listed by `GET /payouts`.
 | `exportCharges` | `GET /charges/export` (CSV) |
 | `createCheckoutSession` | `POST /transactions/initialize` |
 | `verifyTransaction` | `GET /transactions/verify/:ref` |
+| `createDirectPayment` | `POST /direct/payments` |
+| `getDirectPayment` | `GET /direct/payments/:id` (id or reference) |
+| `listDirectPayments` | `GET /direct/payments` |
+| `listDirectChannels` | `GET /direct/channels` |
+| `getDirectState` | `GET /direct` |
+| `getDirectInsights` | `GET /direct/insights` |
 | `createPayout` | `POST /payouts` |
 | `getPayout` | `GET /payouts/:id` |
 | `listPayouts` | `GET /payouts` |
@@ -290,8 +335,8 @@ account), 404, 409 (conflict or a pending request with the same idempotency key)
 ## Rules of the rail
 
 - **Whole shillings only.** Charges and checkout sessions round odd cents up, whereas
-  payouts are rejected unless the amount is a multiple of 100 cents.
-- **Idempotency.** Pass a stable `idempotencyKey` on every charge and payout.
+  payouts and direct payments are rejected unless the amount is a multiple of 100 cents.
+- **Idempotency.** Pass a stable `idempotencyKey` on every charge, direct payment and payout.
 - **Webhook is the source of truth.** A charge or payout is pending until its webhook
   arrives. On a gateway timeout, leave it pending and reconcile rather than marking it
   failed, because the rail may still complete it.

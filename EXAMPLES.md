@@ -200,7 +200,77 @@ await cyzora.verifyStatement("K7PX3MZQ9H2D"); // public, no API key
 
 ---
 
-## 6. Using a brand-new endpoint before the SDK wraps it
+## 6. Direct payment (to your own Till or Paybill)
+
+The money goes straight to your approved channel, not to your Cyzora wallet. Live keys only.
+
+### TypeScript / Node
+```ts
+const payment = await cyzora.createDirectPayment({
+  amountKes: 1500,
+  phone: "0712345678",
+  channel: "main",               // optional: "main" is the default
+  accountRef: "INV-1001",
+  idempotencyKey: "INV-1001",
+});
+await cyzora.getDirectPayment(payment.id);           // or payment.reference
+await cyzora.listDirectPayments({ status: "succeeded", from: "2026-12-30T00:00:00Z" });
+await cyzora.listDirectChannels();
+await cyzora.getDirectState();
+await cyzora.getDirectInsights(30);
+```
+
+### Python
+```python
+payment = client.create_direct_payment(
+    1500, "0712345678",
+    channel="main",               # optional: "main" is the default
+    account_ref="INV-1001",
+    idempotency_key="INV-1001",
+)
+client.get_direct_payment(payment["id"])             # or payment["reference"]
+client.list_direct_payments(status="succeeded", from_time="2026-12-30T00:00:00Z")
+client.list_direct_channels()
+client.get_direct_state()
+client.get_direct_insights(30)
+```
+
+### PHP
+```php
+$payment = $cyzora->createDirectPayment(1500, '0712345678', [
+    'channel' => 'main',          // optional: 'main' is the default
+    'accountRef' => 'INV-1001',
+    'idempotencyKey' => 'INV-1001',
+]);
+$cyzora->getDirectPayment($payment['id']);           // or $payment['reference']
+$cyzora->listDirectPayments(['status' => 'succeeded', 'from' => '2026-12-30T00:00:00Z']);
+$cyzora->listDirectChannels();
+$cyzora->getDirectState();
+$cyzora->getDirectInsights(30);
+```
+
+### Go
+```go
+payment, err := client.CreateDirectPayment(ctx, cyzora.DirectPaymentParams{
+    AmountKes:      1500,
+    Phone:          "0712345678",
+    Channel:        "main", // optional: "main" is the default
+    AccountRef:     "INV-1001",
+    IdempotencyKey: "INV-1001",
+})
+one, err := client.GetDirectPayment(ctx, payment["id"].(string)) // or the reference
+list, err := client.ListDirectPayments(ctx, cyzora.ListDirectPaymentsParams{Status: "succeeded", From: "2026-12-30T00:00:00Z"})
+channels, err := client.ListDirectChannels(ctx)
+state, err := client.GetDirectState(ctx)
+totals, err := client.GetDirectInsights(ctx, 30)
+```
+
+Mark the order paid on the `direct_payment.succeeded` webhook, or when `getDirectPayment`
+says `succeeded`. Do not treat `unconfirmed` as failed.
+
+---
+
+## 7. Using a brand-new endpoint before the SDK wraps it
 
 ```ts
 const result = await cyzora.request("GET", "/new-feature");

@@ -42,6 +42,8 @@ WEBHOOK_EVENTS = {
     "charge_expired": "charge.expired",
     "payout_paid": "payout.paid",
     "payout_failed": "payout.failed",
+    "direct_payment_succeeded": "direct_payment.succeeded",
+    "direct_payment_failed": "direct_payment.failed",
     "webhook_test": "webhook.test",
 }
 
@@ -115,6 +117,16 @@ def normalize_metadata(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str,
     if len(out) > METADATA_MAX_KEYS:
         raise CyzoraError(f"metadata can hold at most {METADATA_MAX_KEYS} keys (got {len(out)}).")
     return out or None
+
+
+def _direct_cents(amount_kes: Union[int, float, None], amount_cents: Optional[int] = None) -> int:
+    """Direct payments are refused by the rail unless they are whole shillings, so nothing is rounded."""
+    cents = float(amount_cents) if amount_cents is not None else float(amount_kes or 0) * 100
+    if not math.isfinite(cents) or not cents.is_integer() or int(cents) % 100 != 0:
+        raise CyzoraError("Direct payment amounts must be whole shillings (a multiple of 100 cents).")
+    if cents < 100:
+        raise CyzoraError("Amount must be at least KES 1.")
+    return int(cents)
 
 
 def _move_cents(amount_kes: Union[int, float, None], amount_cents: Optional[int] = None) -> int:
@@ -308,6 +320,62 @@ class Cyzora:
 
     def verify_transaction(self, reference: str) -> Any:
         return self._request(f"/transactions/verify/{urllib.parse.quote(reference, safe='')}")
+
+    # -- direct payments ---------------------------------------------------
+    def create_direct_payment(
+        self,
+        amount_kes: Union[int, float, None],
+        phone: str,
+        channel: Optional[str] = None,
+        account_ref: Optional[str] = None,
+        description: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        amount_cents: Optional[int] = None,
+    ) -> Any:
+        """Send an M-Pesa prompt that pays your own approved Till or Paybill.
+
+        `channel` names which one; left out, the money goes to "main". It never enters
+        the Cyzora wallet. Live keys only: there is no sandbox. Only the first 100
+        characters of `idempotency_key` count on this endpoint."""
+        normalized = normalize_phone(phone)
+        if not normalized:
+            raise CyzoraError("Enter a valid M-Pesa phone number (e.g. 0712 345 678).")
+        body: Dict[str, Any] = {"amount": _direct_cents(amount_kes, amount_cents), "phone": normalized}
+        if channel:
+            body["channel"] = channel
+        if account_ref:
+            body["account_ref"] = str(account_ref)[:64]
+        if description:
+            body["description"] = str(description)[:140]
+        return self._request("/direct/payments", "POST", body, idempotency_key)
+
+    def get_direct_payment(self, id_or_reference: str) -> Any:
+        """Fetch a direct payment by id or reference."""
+        return self._request(f"/direct/payments/{urllib.parse.quote(id_or_reference, safe='')}")
+
+    def list_direct_payments(self, status: Optional[str] = None, q: Optional[str] = None,
+                             channel: Optional[str] = None, from_time: Optional[str] = None,
+                             before: Optional[str] = None, limit: Optional[int] = None) -> Any:
+        """List direct payments, newest first: {"payments": [...]}.
+
+        `status` is pending, succeeded, failed or unconfirmed. `q` searches the reference,
+        M-Pesa receipt, account_ref or the end of the phone number. `from_time` and `before`
+        are full timestamps such as 2026-12-30T00:00:00Z; `limit` is 1 to 200 (default 50)."""
+        return self._request("/direct/payments", query={
+            "status": status, "q": q, "channel": channel, "from": from_time, "before": before, "limit": limit,
+        })
+
+    def list_direct_channels(self) -> Any:
+        """The Tills and Paybills you can be paid on: {"channels": [...]}."""
+        return self._request("/direct/channels")
+
+    def get_direct_state(self) -> Any:
+        """Whether direct payments are open, your credits, channels and today's totals."""
+        return self._request("/direct")
+
+    def get_direct_insights(self, days: Optional[int] = None) -> Any:
+        """Direct payment totals for the last 7, 30 (default) or 90 days."""
+        return self._request("/direct/insights", query={"days": days})
 
     # -- payouts -----------------------------------------------------------
     def create_payout(

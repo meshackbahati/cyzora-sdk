@@ -124,6 +124,51 @@ foreach ([fn() => $cap->moveToPayouts(0), fn() => $cap->createSubsidiaryTransfer
     }
 }
 
+$cap->createDirectPayment(1500, '0712345678', [
+    'channel' => 'shop-2', 'accountRef' => str_repeat('x', 70), 'description' => str_repeat('y', 150), 'idempotencyKey' => 'INV-1',
+]);
+$last = end($cap->calls);
+check($last['path'] === '/direct/payments' && $last['method'] === 'POST' && $last['idempotencyKey'] === 'INV-1', 'direct payment request');
+check($last['body'] === [
+    'amount' => 150000, 'phone' => '254712345678', 'channel' => 'shop-2',
+    'account_ref' => str_repeat('x', 64), 'description' => str_repeat('y', 140),
+], 'direct payment payload');
+$cap->createDirectPayment(null, '0712345678', ['amountCents' => 20000]);
+check(end($cap->calls)['body'] === ['amount' => 20000, 'phone' => '254712345678'], 'direct payment exact cents');
+
+$sent = count($cap->calls);
+foreach ([[1500.5, []], [0, []], [-5, []], [NAN, []], [1, ['amountCents' => 150]]] as [$kes, $opts]) {
+    try {
+        $cap->createDirectPayment($kes, '0712345678', $opts);
+    } catch (CyzoraException $e) {
+        continue;
+    }
+    throw new RuntimeException('bad direct payment amount should be refused');
+}
+$refused = false;
+try {
+    $cap->createDirectPayment(100, '12345');
+} catch (CyzoraException $e) {
+    $refused = true;
+}
+check($refused && count($cap->calls) === $sent, 'bad direct payments are never sent');
+
+$cap->listDirectPayments(['status' => 'failed', 'q' => 'INV 1', 'channel' => 'main', 'from' => '2026-12-30T00:00:00Z', 'limit' => 10]);
+$last = end($cap->calls);
+check($last['path'] === '/direct/payments' && $last['query'] === [
+    'status' => 'failed', 'q' => 'INV 1', 'channel' => 'main', 'from' => '2026-12-30T00:00:00Z', 'before' => null, 'limit' => 10,
+], 'direct payment filters');
+$cap->getDirectPayment('tzp_a/b');
+check(end($cap->calls)['path'] === '/direct/payments/tzp_a%2Fb', 'direct payment id is encoded');
+$cap->listDirectChannels();
+check(end($cap->calls)['path'] === '/direct/channels', 'direct channels path');
+$cap->getDirectState();
+check(end($cap->calls)['path'] === '/direct', 'direct state path');
+$cap->getDirectInsights(7);
+$last = end($cap->calls);
+check($last['path'] === '/direct/insights' && $last['query'] === ['days' => 7], 'direct insights query');
+check(!array_diff(['direct_payment.succeeded', 'direct_payment.failed'], Client::WEBHOOK_EVENTS), 'direct payment events are known');
+
 check((new CyzoraException('x', 400, ['code' => 'amount_too_small']))->errorCode === 'amount_too_small', 'error code');
 check((new CyzoraException('x'))->errorCode === null, 'no error code');
 

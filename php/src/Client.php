@@ -42,7 +42,7 @@ class Client
     /** Known webhook event names. The rail evolves, so also compare raw event strings. */
     public const WEBHOOK_EVENTS = [
         'charge.succeeded', 'charge.failed', 'charge.expired', 'payout.paid', 'payout.failed',
-        'webhook.test',
+        'direct_payment.succeeded', 'direct_payment.failed', 'webhook.test',
     ];
 
     private string $secretKey;
@@ -143,6 +143,19 @@ class Client
             throw new CyzoraException('metadata can hold at most ' . self::METADATA_MAX_KEYS . ' keys (got ' . count($out) . ').');
         }
         return $out ?: null;
+    }
+
+    /** Direct payments are refused by the rail unless they are whole shillings, so nothing is rounded. */
+    private static function directCents($amountKes, ?int $amountCents = null): int
+    {
+        $cents = $amountCents !== null ? (float)$amountCents : (float)$amountKes * 100;
+        if (!is_finite($cents) || fmod($cents, 100) != 0) {
+            throw new CyzoraException('Direct payment amounts must be whole shillings (a multiple of 100 cents).');
+        }
+        if ($cents < 100) {
+            throw new CyzoraException('Amount must be at least KES 1.');
+        }
+        return (int)$cents;
     }
 
     /** Exact cents for wallet moves: whole cents, greater than zero. */
@@ -341,6 +354,95 @@ class Client
     public function verifyTransaction(string $reference): array
     {
         return $this->request('/transactions/verify/' . rawurlencode($reference));
+    }
+
+    // -- direct payments --------------------------------------------------
+    /**
+     * Send an M-Pesa prompt that pays your own approved Till or Paybill. 'channel' names
+     * which one; left out, the money goes to "main". It never enters the Cyzora wallet.
+     * Live keys only: there is no sandbox. Only the first 100 characters of
+     * 'idempotencyKey' count on this endpoint.
+     *
+     * @param array{channel?:string, accountRef?:string, description?:string, idempotencyKey?:string, amountCents?:int} $options
+     * @return array<string,mixed>
+     */
+    public function createDirectPayment($amountKes, string $phone, array $options = []): array
+    {
+        $normalized = self::normalizePhone($phone);
+        if ($normalized === null) {
+            throw new CyzoraException('Enter a valid M-Pesa phone number (e.g. 0712 345 678).');
+        }
+        $body = [
+            'amount' => self::directCents($amountKes, $options['amountCents'] ?? null),
+            'phone' => $normalized,
+        ];
+        if (!empty($options['channel'])) {
+            $body['channel'] = $options['channel'];
+        }
+        if (!empty($options['accountRef'])) {
+            $body['account_ref'] = substr((string)$options['accountRef'], 0, 64);
+        }
+        if (!empty($options['description'])) {
+            $body['description'] = substr((string)$options['description'], 0, 140);
+        }
+        return $this->request('/direct/payments', 'POST', $body, $options['idempotencyKey'] ?? null);
+    }
+
+    /**
+     * Fetch a direct payment by id or reference.
+     * @return array<string,mixed>
+     */
+    public function getDirectPayment(string $idOrReference): array
+    {
+        return $this->request('/direct/payments/' . rawurlencode($idOrReference));
+    }
+
+    /**
+     * List direct payments, newest first: ['payments' => [...]]. status is pending,
+     * succeeded, failed or unconfirmed; q searches the reference, M-Pesa receipt,
+     * account_ref or the end of the phone number; from and before are full timestamps
+     * such as 2026-12-30T00:00:00Z; limit is 1 to 200 (default 50).
+     *
+     * @param array{status?:string, q?:string, channel?:string, from?:string, before?:string, limit?:int} $filters
+     * @return array<string,mixed>
+     */
+    public function listDirectPayments(array $filters = []): array
+    {
+        return $this->request('/direct/payments', 'GET', null, null, [
+            'status' => $filters['status'] ?? null,
+            'q' => $filters['q'] ?? null,
+            'channel' => $filters['channel'] ?? null,
+            'from' => $filters['from'] ?? null,
+            'before' => $filters['before'] ?? null,
+            'limit' => $filters['limit'] ?? null,
+        ]);
+    }
+
+    /**
+     * The Tills and Paybills you can be paid on: ['channels' => [...]].
+     * @return array<string,mixed>
+     */
+    public function listDirectChannels(): array
+    {
+        return $this->request('/direct/channels');
+    }
+
+    /**
+     * Whether direct payments are open, your credits, channels and today's totals.
+     * @return array<string,mixed>
+     */
+    public function getDirectState(): array
+    {
+        return $this->request('/direct');
+    }
+
+    /**
+     * Direct payment totals for the last 7, 30 (default) or 90 days.
+     * @return array<string,mixed>
+     */
+    public function getDirectInsights(?int $days = null): array
+    {
+        return $this->request('/direct/insights', 'GET', null, null, ['days' => $days]);
     }
 
     // -- payouts ----------------------------------------------------------

@@ -1,6 +1,6 @@
 {
   "name": "cyzora",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Official-style Cyzora M-Pesa payment rail SDK for Node.js and TypeScript — charges, checkout, payouts, wallets and webhook verification.",
   "keywords": [
     "cyzora",

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 (2026-12-30)
+
+- Added direct payments in all four clients: an M-Pesa prompt that pays your own approved
+  Till or Paybill, never the Cyzora wallet. `createDirectPayment`, `getDirectPayment`,
+  `listDirectPayments`, `listDirectChannels`, `getDirectState` and `getDirectInsights`
+  (snake_case in Python, PascalCase in Go). Live keys only; there is no sandbox.
+- Added the `direct_payment.succeeded` and `direct_payment.failed` webhook event names.
+- Nothing existing changed: this release only adds.
+
 ## 1.3.0 (2026-12-30)
 
 - API payouts no longer need a saved channel or a setting: name the destination in the

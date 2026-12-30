@@ -212,6 +212,55 @@ class RequestTest(unittest.TestCase):
             self.client.create_subsidiary_transfer("", 500)
 
 
+class DirectPaymentTest(unittest.TestCase):
+    base = "https://example.test/api/v1/direct"
+
+    def setUp(self):
+        self.client = Cyzora("sk_live_test", base_url="https://example.test/api/v1")
+
+    def call(self, fn, *args, **kwargs):
+        with patch("urllib.request.urlopen", return_value=FakeResponse("{}")) as call:
+            fn(*args, **kwargs)
+        return call.call_args.args[0]
+
+    def test_create_payload(self):
+        req = self.call(self.client.create_direct_payment, 1500, "0712345678", channel="shop-2",
+                        account_ref="x" * 70, description="y" * 150, idempotency_key="INV-1")
+        self.assertEqual((req.get_method(), req.full_url), ("POST", self.base + "/payments"))
+        self.assertEqual(req.get_header("Idempotency-key"), "INV-1")
+        self.assertEqual(json.loads(req.data), {
+            "amount": 150000, "phone": "254712345678", "channel": "shop-2",
+            "account_ref": "x" * 64, "description": "y" * 140,
+        })
+        req = self.call(self.client.create_direct_payment, None, "0712345678", amount_cents=20000)
+        self.assertEqual(json.loads(req.data), {"amount": 20000, "phone": "254712345678"})
+
+    def test_bad_input_is_refused_before_sending(self):
+        with patch("urllib.request.urlopen") as call:
+            for amount, cents in ((1500.5, None), (0, None), (-5, None), (float("nan"), None), (1, 150)):
+                with self.assertRaises(CyzoraError):
+                    self.client.create_direct_payment(amount, "0712345678", amount_cents=cents)
+            with self.assertRaises(CyzoraError):
+                self.client.create_direct_payment(100, "12345")
+        call.assert_not_called()
+
+    def test_reads(self):
+        c = self.client
+        req = self.call(c.list_direct_payments, status="failed", q="INV 1", channel="main",
+                        from_time="2026-12-30T00:00:00Z", limit=10)
+        self.assertEqual(req.full_url, self.base + "/payments?status=failed&q=INV+1&channel=main"
+                                                   "&from=2026-12-30T00%3A00%3A00Z&limit=10")
+        self.assertEqual(self.call(c.get_direct_payment, "tzp_a/b").full_url, self.base + "/payments/tzp_a%2Fb")
+        self.assertEqual(self.call(c.list_direct_channels).full_url, self.base + "/channels")
+        self.assertEqual(self.call(c.get_direct_state).full_url, self.base)
+        self.assertEqual(self.call(c.get_direct_insights, 7).full_url, self.base + "/insights?days=7")
+        self.assertEqual(self.call(c.get_direct_insights).full_url, self.base + "/insights")
+
+    def test_webhook_names(self):
+        self.assertEqual(WEBHOOK_EVENTS["direct_payment_succeeded"], "direct_payment.succeeded")
+        self.assertEqual(WEBHOOK_EVENTS["direct_payment_failed"], "direct_payment.failed")
+
+
 class ErrorCodeTests(unittest.TestCase):
     def test_error_exposes_the_stable_code(self):
         self.assertEqual(CyzoraError("x", 400, {"error": "x", "code": "amount_too_small"}).code, "amount_too_small")

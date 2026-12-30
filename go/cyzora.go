@@ -67,6 +67,9 @@ const (
 	EventPayoutPaid      = "payout.paid"
 	EventPayoutFailed    = "payout.failed"
 	EventWebhookTest     = "webhook.test"
+
+	EventDirectPaymentSucceeded = "direct_payment.succeeded"
+	EventDirectPaymentFailed    = "direct_payment.failed"
 )
 
 type Option func(*Client)
@@ -202,6 +205,28 @@ func NormalizeMetadata(metadata map[string]interface{}) (map[string]string, erro
 		return nil, nil
 	}
 	return out, nil
+}
+
+// directCents refuses anything but whole shillings, as the rail does for
+// direct payments; nothing is rounded.
+func directCents(amountKes float64, amountCents int64) (int64, error) {
+	cents := amountCents
+	if cents == 0 {
+		if math.IsNaN(amountKes) || math.IsInf(amountKes, 0) {
+			return 0, &Error{Message: "amount must be a number"}
+		}
+		if amountKes != math.Trunc(amountKes) {
+			return 0, &Error{Message: "direct payment amounts must be whole shillings (a multiple of 100 cents)"}
+		}
+		cents = int64(amountKes) * 100
+	}
+	if cents%100 != 0 {
+		return 0, &Error{Message: "direct payment amounts must be whole shillings (a multiple of 100 cents)"}
+	}
+	if cents < 100 {
+		return 0, &Error{Message: "amount must be at least KES 1"}
+	}
+	return cents, nil
 }
 
 // moveCents gives exact cents for wallet moves: whole cents, greater than zero.
@@ -470,6 +495,102 @@ func (c *Client) CreateCheckoutSession(ctx context.Context, p CheckoutParams) (m
 	}
 	out := map[string]interface{}{}
 	err = c.do(ctx, http.MethodPost, "/transactions/initialize", body, p.IdempotencyKey, nil, &out, true)
+	return out, err
+}
+
+// DirectPaymentParams describes an M-Pesa prompt that pays your own Till or Paybill.
+type DirectPaymentParams struct {
+	AmountKes   float64 // whole shillings; fractions are refused, not rounded
+	AmountCents int64
+	Phone       string
+	Channel     string // name of the approved Till or Paybill; "" is "main"
+	AccountRef  string // your order or invoice number, up to 64 characters
+	Description string // your own note, up to 140 characters
+	// IdempotencyKey: only the first 100 characters count on this endpoint.
+	IdempotencyKey string
+}
+
+// CreateDirectPayment sends an M-Pesa prompt that pays your own approved Till or
+// Paybill (a channel). The money never enters the Cyzora wallet. Live keys only:
+// there is no sandbox.
+func (c *Client) CreateDirectPayment(ctx context.Context, p DirectPaymentParams) (map[string]interface{}, error) {
+	phone := NormalizePhone(p.Phone)
+	if phone == "" {
+		return nil, &Error{Message: "enter a valid M-Pesa phone number (e.g. 0712 345 678)"}
+	}
+	cents, err := directCents(p.AmountKes, p.AmountCents)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]interface{}{"amount": cents, "phone": phone}
+	if p.Channel != "" {
+		body["channel"] = p.Channel
+	}
+	if p.AccountRef != "" {
+		body["account_ref"] = trunc(p.AccountRef, 64)
+	}
+	if p.Description != "" {
+		body["description"] = trunc(p.Description, 140)
+	}
+	out := map[string]interface{}{}
+	err = c.do(ctx, http.MethodPost, "/direct/payments", body, p.IdempotencyKey, nil, &out, true)
+	return out, err
+}
+
+// GetDirectPayment fetches a direct payment by id or reference.
+func (c *Client) GetDirectPayment(ctx context.Context, idOrReference string) (map[string]interface{}, error) {
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct/payments/"+url.PathEscape(idOrReference), nil, "", nil, &out, true)
+	return out, err
+}
+
+// ListDirectPaymentsParams filters ListDirectPayments. Status is pending, succeeded,
+// failed or unconfirmed. Query searches the reference, M-Pesa receipt, account_ref or
+// the end of the phone number. From and Before are full timestamps such as
+// 2026-12-30T00:00:00Z. Limit is 1 to 200; 0 uses the rail default of 50.
+type ListDirectPaymentsParams struct {
+	Status  string
+	Query   string
+	Channel string
+	From    string
+	Before  string
+	Limit   int
+}
+
+// ListDirectPayments lists direct payments, newest first ({"payments": [...]}).
+func (c *Client) ListDirectPayments(ctx context.Context, p ListDirectPaymentsParams) (map[string]interface{}, error) {
+	query := map[string]string{"status": p.Status, "q": p.Query, "channel": p.Channel, "from": p.From, "before": p.Before}
+	if p.Limit > 0 {
+		query["limit"] = fmt.Sprint(p.Limit)
+	}
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct/payments", nil, "", query, &out, true)
+	return out, err
+}
+
+// ListDirectChannels lists the Tills and Paybills you can be paid on ({"channels": [...]}).
+func (c *Client) ListDirectChannels(ctx context.Context) (map[string]interface{}, error) {
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct/channels", nil, "", nil, &out, true)
+	return out, err
+}
+
+// GetDirectState returns whether direct payments are open, your credits, channels
+// and today's totals.
+func (c *Client) GetDirectState(ctx context.Context) (map[string]interface{}, error) {
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct", nil, "", nil, &out, true)
+	return out, err
+}
+
+// GetDirectInsights returns direct payment totals for the last 7, 30 or 90 days. 0 uses the rail default of 30.
+func (c *Client) GetDirectInsights(ctx context.Context, days int) (map[string]interface{}, error) {
+	var query map[string]string
+	if days > 0 {
+		query = map[string]string{"days": fmt.Sprint(days)}
+	}
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct/insights", nil, "", query, &out, true)
 	return out, err
 }
 

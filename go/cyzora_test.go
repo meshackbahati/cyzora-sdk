@@ -307,3 +307,69 @@ func TestErrorCode(t *testing.T) {
 		t.Errorf("empty code = %q", c)
 	}
 }
+
+func TestCreateDirectPayment(t *testing.T) {
+	rec, c, done := newRecorder(t, `{"id":"dp_1","status":"pending"}`)
+	defer done()
+	ctx := context.Background()
+	out, err := c.CreateDirectPayment(ctx, DirectPaymentParams{
+		AmountKes: 1500, Phone: "0712345678", Channel: "shop-2",
+		AccountRef: strings.Repeat("x", 70), Description: strings.Repeat("y", 150), IdempotencyKey: "INV-1",
+	})
+	if err != nil || out["status"] != "pending" {
+		t.Fatalf("out=%v err=%v", out, err)
+	}
+	if rec.method != http.MethodPost || rec.uri != "/direct/payments" || rec.idem != "INV-1" {
+		t.Errorf("request: %s %s %q", rec.method, rec.uri, rec.idem)
+	}
+	want := map[string]interface{}{"amount": float64(150000), "phone": "254712345678", "channel": "shop-2",
+		"account_ref": strings.Repeat("x", 64), "description": strings.Repeat("y", 140)}
+	if fmt.Sprint(rec.body) != fmt.Sprint(want) {
+		t.Errorf("body = %v", rec.body)
+	}
+	if _, err := c.CreateDirectPayment(ctx, DirectPaymentParams{AmountCents: 20000, Phone: "0712345678"}); err != nil || len(rec.body) != 2 || rec.body["amount"] != float64(20000) {
+		t.Errorf("body=%v err=%v", rec.body, err)
+	}
+
+	rec.uri = ""
+	for _, p := range []DirectPaymentParams{
+		{AmountKes: 1500.5, Phone: "0712345678"}, {AmountKes: 1500.001, Phone: "0712345678"}, {Phone: "0712345678"},
+		{AmountKes: -5, Phone: "0712345678"}, {AmountCents: 150, Phone: "0712345678"}, {AmountKes: 100, Phone: "12345"},
+	} {
+		if _, err := c.CreateDirectPayment(ctx, p); err == nil {
+			t.Errorf("%+v should be refused", p)
+		}
+	}
+	if rec.uri != "" {
+		t.Error("a refused payment was sent")
+	}
+}
+
+func TestDirectPaymentReads(t *testing.T) {
+	rec, c, done := newRecorder(t, `{"payments":[{"id":"a"}]}`)
+	defer done()
+	ctx := context.Background()
+	check := func(want string, err error) {
+		t.Helper()
+		if err != nil || rec.uri != want {
+			t.Errorf("uri=%s err=%v, want %s", rec.uri, err, want)
+		}
+	}
+	out, err := c.ListDirectPayments(ctx, ListDirectPaymentsParams{Status: "failed", Query: "INV 1", Channel: "main", From: "2026-12-30T00:00:00Z", Limit: 10})
+	check("/direct/payments?channel=main&from=2026-12-30T00%3A00%3A00Z&limit=10&q=INV+1&status=failed", err)
+	if list, _ := out["payments"].([]interface{}); len(list) != 1 {
+		t.Errorf("payments = %v", out)
+	}
+	_, err = c.ListDirectPayments(ctx, ListDirectPaymentsParams{})
+	check("/direct/payments", err)
+	_, err = c.GetDirectPayment(ctx, "tzp_a/b")
+	check("/direct/payments/tzp_a%2Fb", err)
+	_, err = c.ListDirectChannels(ctx)
+	check("/direct/channels", err)
+	_, err = c.GetDirectState(ctx)
+	check("/direct", err)
+	_, err = c.GetDirectInsights(ctx, 7)
+	check("/direct/insights?days=7", err)
+	_, err = c.GetDirectInsights(ctx, 0)
+	check("/direct/insights", err)
+}
