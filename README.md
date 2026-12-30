@@ -114,9 +114,9 @@ await cyzora.createPayout({
 });
 ```
 
-A saved destination can be paid with `channelId` instead of destination fields. Direct
-destinations are only allowed when the account owner has enabled API payouts in Settings;
-otherwise the rail returns 403 with code `raw_destination_disabled`. Bank destinations
+Name the destination in the call: no saved channel and no setting is needed. `channelId`
+still works if you already use it. Till, paybill and bank payouts can be paused by Cyzora;
+while they are, the rail returns 503 with code `b2b_paused`. Bank destinations
 use `bankCode`, `accountNumber` and `accountName`, with bank codes from
 `listPayoutBanks()`.
 
@@ -138,6 +138,7 @@ the amount sent, and it depends on the destination and wallet. Preview it before
 ```ts
 await cyzora.payoutFeePreview(2500, "paybill", "collections");
 // GET /payouts/fee-preview?amount=250000&destination=paybill&wallet=collections
+// { amount, fee, collection_fee, withdrawal_fee, total, wallet, destination } in cents
 ```
 
 The query parameter is `destination`, not `destination_type`, and the wallet should match
@@ -278,8 +279,11 @@ Helpers available across the SDKs include `normalizePhone`, `toCents`, `fromCent
 `PAYOUT_MIN_CENTS`; Python and PHP also export the strict payout amount helper.
 Payout methods validate whole shillings and destination fields before calling the rail.
 
-The error body is JSON with `error` or `message`. Relevant status codes are 400 (bad
-request), 401 (bad key), 403 (unverified business, direct payouts disabled or suspended
+The error body is JSON with a plain `error` and a stable `code`, such as
+`insufficient_balance` or `payout_limit_exceeded`. Branch on the code (`error.code` in
+TypeScript and Python, `$e->errorCode` in PHP, `err.Code()` in Go), not on the message.
+The full list is at https://docs.cyzora.co.ke/#errors. Relevant status codes are 400 (bad
+request), 401 (bad key), 403 (unverified business, withdrawal limit or suspended
 account), 404, 409 (conflict or a pending request with the same idempotency key), 410
 (expired link), 422 (unverified channel) and 429 (rate limit, 100 requests per minute).
 

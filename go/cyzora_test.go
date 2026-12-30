@@ -298,3 +298,12 @@ func TestWalletMoves(t *testing.T) {
 		t.Error("missing subsidiary should be refused")
 	}
 }
+
+func TestErrorCode(t *testing.T) {
+	if c := (&Error{Body: map[string]interface{}{"code": "amount_too_small"}}).Code(); c != "amount_too_small" {
+		t.Errorf("code = %q", c)
+	}
+	if c := (&Error{}).Code(); c != "" {
+		t.Errorf("empty code = %q", c)
+	}
+}

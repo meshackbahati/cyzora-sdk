@@ -18,12 +18,17 @@ class CyzoraException extends \RuntimeException
 {
     public ?int $status = null;
     public $body = null;
+    /** Stable error code from the API, e.g. insufficient_balance. Branch on this, not on the message. */
+    public ?string $errorCode = null;
 
     public function __construct(string $message, ?int $status = null, $body = null)
     {
         parent::__construct($message);
         $this->status = $status;
         $this->body = $body;
+        if (is_array($body) && isset($body['code']) && is_string($body['code'])) {
+            $this->errorCode = $body['code'];
+        }
     }
 }
 

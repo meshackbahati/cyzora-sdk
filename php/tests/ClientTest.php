@@ -124,4 +124,7 @@ foreach ([fn() => $cap->moveToPayouts(0), fn() => $cap->createSubsidiaryTransfer
     }
 }
 
+check((new CyzoraException('x', 400, ['code' => 'amount_too_small']))->errorCode === 'amount_too_small', 'error code');
+check((new CyzoraException('x'))->errorCode === null, 'no error code');
+
 echo "PHP SDK tests passed\n";

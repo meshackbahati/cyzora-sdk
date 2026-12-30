@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 (2026-12-30)
+
+- API payouts no longer need a saved channel or a setting: name the destination in the
+  call. `channelId` keeps working.
+- Errors now expose the API's stable error code: `code` in TypeScript and Python,
+  `errorCode` in PHP, `Code()` in Go. Codes: https://docs.cyzora.co.ke/#errors
+- Payouts and payout webhooks carry `total` (amount + fee). The fee preview also returns
+  `collection_fee`, `withdrawal_fee` and `total`. Failed payouts carry `failure_code`, and
+  the `payout.failed` webhook carries `code`.
+
 ## Unreleased (docs)
 
 - Documented the first withdrawal check (a new account's payouts are held about 24 hours,

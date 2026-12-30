@@ -107,11 +107,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export class CyzoraError extends Error {
   status?: number;
   body?: unknown;
+  /** Stable error code from the API, e.g. `insufficient_balance`. Branch on this, not on the message. */
+  code?: string;
   constructor(message: string, status?: number, body?: unknown) {
     super(message);
     this.name = 'CyzoraError';
     this.status = status;
     this.body = body;
+    const code = (body as { code?: unknown } | null | undefined)?.code;
+    if (typeof code === 'string') this.code = code;
   }
 }
 

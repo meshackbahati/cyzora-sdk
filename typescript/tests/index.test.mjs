@@ -119,3 +119,11 @@ test('wallet move and subsidiary transfers use exact cents and idempotency keys'
   await client.getPayoutBatch('b 1');
   assert.equal(capture.url, 'https://api.cyzora.co.ke/api/v1/payouts/batches/b%201');
 });
+
+test('errors expose the stable API code', async () => {
+  const client = new Cyzora({
+    secretKey: 'sk_live_x',
+    fetchImpl: async () => ({ ok: false, status: 400, text: async () => '{"error":"the smallest payout is KES 30","code":"amount_too_small"}' }),
+  });
+  await assert.rejects(() => client.listPayoutChannels(), (e) => e instanceof CyzoraError && e.code === 'amount_too_small' && e.status === 400);
+});

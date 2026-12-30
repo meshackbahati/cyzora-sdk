@@ -212,5 +212,11 @@ class RequestTest(unittest.TestCase):
             self.client.create_subsidiary_transfer("", 500)
 
 
+class ErrorCodeTests(unittest.TestCase):
+    def test_error_exposes_the_stable_code(self):
+        self.assertEqual(CyzoraError("x", 400, {"error": "x", "code": "amount_too_small"}).code, "amount_too_small")
+        self.assertIsNone(CyzoraError("x", 500, "text").code)
+
+
 if __name__ == "__main__":
     unittest.main()

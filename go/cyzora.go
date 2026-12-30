@@ -44,6 +44,13 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+// Code is the API's stable error code, e.g. "insufficient_balance", or "" when
+// there is none. Branch on this, not on the message.
+func (e *Error) Code() string {
+	code, _ := e.Body["code"].(string)
+	return code
+}
+
 type Client struct {
 	secretKey      string
 	baseURL        string

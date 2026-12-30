@@ -56,6 +56,9 @@ class CyzoraError(Exception):
         self.message = message
         self.status = status
         self.body = body
+        #: Stable error code from the API, e.g. ``insufficient_balance``. Branch on this.
+        code = body.get("code") if isinstance(body, dict) else None
+        self.code: Optional[str] = code if isinstance(code, str) else None
 
 
 def normalize_phone(phone: str) -> Optional[str]:
