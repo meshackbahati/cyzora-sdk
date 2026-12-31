@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (unreleased)
+## 1.5.0 (2026-12-31)
 
 - Direct payments for apps with many merchants: your system can save each merchant's Till or
   Paybill as a channel. `createDirectChannel`, `saveDirectChannel` (add or change),
