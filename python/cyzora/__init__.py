@@ -129,6 +129,29 @@ def _direct_cents(amount_kes: Union[int, float, None], amount_cents: Optional[in
     return int(cents)
 
 
+def _direct_channel_path(name: str) -> str:
+    """Path of one direct channel; an empty name would reach a different endpoint."""
+    if not name:
+        raise CyzoraError("name is required.")
+    return f"/direct/channels/{urllib.parse.quote(str(name), safe='')}"
+
+
+def _direct_channel_body(dest_type: str, dest_number: str, dest_account: Optional[str],
+                         label: Optional[str]) -> Dict[str, Any]:
+    if dest_type not in ("till", "paybill"):
+        raise CyzoraError("dest_type must be till or paybill.")
+    if not dest_number:
+        raise CyzoraError("dest_number is required.")
+    if dest_type == "paybill" and not dest_account:
+        raise CyzoraError("dest_account is required for a paybill.")
+    body: Dict[str, Any] = {"dest_type": dest_type, "dest_number": str(dest_number)}
+    if dest_account:
+        body["dest_account"] = str(dest_account)
+    if label:
+        body["label"] = label
+    return body
+
+
 def _move_cents(amount_kes: Union[int, float, None], amount_cents: Optional[int] = None) -> int:
     """Exact cents for wallet moves: whole cents, greater than zero."""
     cents = float(amount_cents) if amount_cents is not None else round(float(amount_kes or 0) * 100)
@@ -365,9 +388,71 @@ class Cyzora:
             "status": status, "q": q, "channel": channel, "from": from_time, "before": before, "limit": limit,
         })
 
-    def list_direct_channels(self) -> Any:
-        """The Tills and Paybills you can be paid on: {"channels": [...]}."""
-        return self._request("/direct/channels")
+    def list_direct_channels(self, q: Optional[str] = None, limit: Optional[int] = None,
+                             offset: Optional[int] = None) -> Any:
+        """The Tills and Paybills you can be paid on, "main" first: {"channels": [...], "total": n}.
+
+        `q` searches the name, label, number or account; `limit` is 1 to 200 (default 100)."""
+        return self._request("/direct/channels", query={"q": q, "limit": limit, "offset": offset})
+
+    def get_direct_channel(self, name: str) -> Any:
+        return self._request(_direct_channel_path(name))
+
+    def create_direct_channel(self, name: str, dest_type: str, dest_number: str,
+                              dest_account: Optional[str] = None, label: Optional[str] = None) -> Any:
+        """Add a channel; a taken name fails with ``channel_exists``.
+
+        The owner must first turn on "Let my system manage channels" in the dashboard (else
+        ``api_channels_off``). `name` is 1 to 64 small letters, digits, dashes or underscores,
+        not "main". `dest_type` is till or paybill; a paybill needs `dest_account`. Read
+        ``status`` in the answer: only an ``approved`` channel can be paid."""
+        if not name:
+            raise CyzoraError("name is required.")
+        body = {"name": name, **_direct_channel_body(dest_type, dest_number, dest_account, label)}
+        return self._request("/direct/channels", "POST", body)
+
+    def save_direct_channel(self, name: str, dest_type: str, dest_number: str,
+                            dest_account: Optional[str] = None, label: Optional[str] = None) -> Any:
+        """Add the channel, or change where it is paid if the name exists. Safe to repeat.
+        Left out on a change, the old `label` stays."""
+        return self._request(_direct_channel_path(name), "PUT",
+                             _direct_channel_body(dest_type, dest_number, dest_account, label))
+
+    def delete_direct_channel(self, name: str) -> None:
+        """Remove a channel. Its past payments stay in the list and the report."""
+        self._request(_direct_channel_path(name), "DELETE")
+
+    def create_direct_channel_link(self, channel: str, label: Optional[str] = None,
+                                   return_url: Optional[str] = None) -> Any:
+        """A page where your merchant enters their own Till or Paybill. It works once, for
+        24 hours: {"channel", "url", "expires_at"}. `return_url` is a full https address."""
+        if not channel:
+            raise CyzoraError("channel is required.")
+        body: Dict[str, Any] = {"channel": channel}
+        if label:
+            body["label"] = label
+        if return_url:
+            body["return_url"] = return_url
+        return self._request("/direct/channel-links", "POST", body)
+
+    def get_direct_channel_report(self, from_date: Optional[str] = None, to_date: Optional[str] = None,
+                                  q: Optional[str] = None, limit: Optional[int] = None,
+                                  offset: Optional[int] = None) -> Any:
+        """What each channel received, in cents, largest first: {"received", "paid", "total", "rows", ...}.
+
+        Dates look like 2026-12-01, both days included, at most 366 days apart (default: 30 days
+        ending today). `limit` is 1 to 200 (default 50)."""
+        return self._request("/direct/reports/channels", query={
+            "from": from_date, "to": to_date, "q": q, "limit": limit, "offset": offset,
+        })
+
+    def export_direct_channel_report(self, from_date: Optional[str] = None, to_date: Optional[str] = None,
+                                     q: Optional[str] = None) -> str:
+        """The same report as CSV text, every row. Amounts in the CSV are shillings, not cents.
+        The text starts with a byte order mark so Excel reads it as UTF-8."""
+        return self._request("/direct/reports/channels", query={
+            "from": from_date, "to": to_date, "q": q, "format": "csv",
+        }, raw=True)
 
     def get_direct_state(self) -> Any:
         """Whether direct payments are open, your credits, channels and today's totals."""

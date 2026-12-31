@@ -78,7 +78,7 @@ class CapturingClient extends Client
     protected function request(string $path, string $method = 'GET', ?array $body = null, ?string $idempotencyKey = null, ?array $query = null, bool $auth = true, bool $raw = false)
     {
         $this->calls[] = compact('path', 'method', 'body', 'idempotencyKey', 'query');
-        return [];
+        return $raw ? '' : [];
     }
 }
 
@@ -167,6 +167,49 @@ check(end($cap->calls)['path'] === '/direct', 'direct state path');
 $cap->getDirectInsights(7);
 $last = end($cap->calls);
 check($last['path'] === '/direct/insights' && $last['query'] === ['days' => 7], 'direct insights query');
+$cap->createDirectChannel('shop-9', 'paybill', '654321', ['destAccount' => 'SHOP9', 'label' => 'Example Shop']);
+$last = end($cap->calls);
+check($last['method'] === 'POST' && $last['path'] === '/direct/channels' && $last['body'] === [
+    'name' => 'shop-9', 'dest_type' => 'paybill', 'dest_number' => '654321', 'dest_account' => 'SHOP9', 'label' => 'Example Shop',
+], 'create direct channel');
+$cap->saveDirectChannel('shop/9', 'till', '123456');
+$last = end($cap->calls);
+check($last['method'] === 'PUT' && $last['path'] === '/direct/channels/shop%2F9' && $last['body'] === ['dest_type' => 'till', 'dest_number' => '123456'], 'save direct channel');
+$cap->getDirectChannel('shop-9');
+check(end($cap->calls)['path'] === '/direct/channels/shop-9', 'get direct channel');
+$cap->deleteDirectChannel('shop-9');
+$last = end($cap->calls);
+check($last['method'] === 'DELETE' && $last['path'] === '/direct/channels/shop-9' && $last['body'] === null, 'delete direct channel');
+$cap->listDirectChannels(['q' => 'shop', 'limit' => 20, 'offset' => 40]);
+check(end($cap->calls)['query'] === ['q' => 'shop', 'limit' => 20, 'offset' => 40], 'direct channel filters');
+$cap->createDirectChannelLink('shop-9', ['label' => 'Example Shop', 'returnUrl' => 'https://app.example.com/done']);
+$last = end($cap->calls);
+check($last['path'] === '/direct/channel-links' && $last['body'] === ['channel' => 'shop-9', 'label' => 'Example Shop', 'return_url' => 'https://app.example.com/done'], 'direct channel link');
+$cap->getDirectChannelReport(['from' => '2026-12-01', 'to' => '2026-12-31', 'q' => 'shop', 'limit' => 10, 'offset' => 10]);
+$last = end($cap->calls);
+check($last['path'] === '/direct/reports/channels' && $last['query'] === ['from' => '2026-12-01', 'to' => '2026-12-31', 'q' => 'shop', 'limit' => 10, 'offset' => 10], 'direct channel report');
+check($cap->exportDirectChannelReport(['from' => '2026-12-01']) === '' && end($cap->calls)['query']['format'] === 'csv', 'direct channel CSV');
+
+$sent = count($cap->calls);
+foreach ([
+    fn() => $cap->getDirectChannel(''),
+    fn() => $cap->deleteDirectChannel(''),
+    fn() => $cap->createDirectChannelLink(''),
+    fn() => $cap->createDirectChannel('', 'till', '123456'),
+    fn() => $cap->saveDirectChannel('', 'till', '123456'),
+    fn() => $cap->saveDirectChannel('a', 'bank', '123456'),
+    fn() => $cap->saveDirectChannel('a', 'till', ''),
+    fn() => $cap->saveDirectChannel('a', 'paybill', '654321'),
+] as $i => $bad) {
+    try {
+        $bad();
+    } catch (CyzoraException $e) {
+        continue;
+    }
+    throw new RuntimeException("bad direct channel call $i should be refused");
+}
+check(count($cap->calls) === $sent, 'bad direct channel calls are never sent');
+
 check(!array_diff(['direct_payment.succeeded', 'direct_payment.failed'], Client::WEBHOOK_EVENTS), 'direct payment events are known');
 
 check((new CyzoraException('x', 400, ['code' => 'amount_too_small']))->errorCode === 'amount_too_small', 'error code');

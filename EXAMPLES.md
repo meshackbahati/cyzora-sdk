@@ -270,7 +270,73 @@ says `succeeded`. Do not treat `unconfirmed` as failed.
 
 ---
 
-## 7. Using a brand-new endpoint before the SDK wraps it
+## 7. Many merchants: one channel each
+
+The owner first turns on "Let my system manage channels" on the Direct payments page.
+Check that the saved channel's `status` is `approved` before you prompt.
+
+### TypeScript / Node
+```ts
+await cyzora.saveDirectChannel({          // add it, or change its number
+  name: "shop-42",                         // your own id for the merchant
+  label: "Example Shop",
+  destType: "paybill", destNumber: "654321", destAccount: "SHOP42",
+});
+const link = await cyzora.createDirectChannelLink({ // or let the merchant type it
+  channel: "shop-43", label: "Another Shop", returnUrl: "https://app.example.com/done",
+});
+await cyzora.createDirectPayment({ amountKes: 500, phone: "0712345678", channel: "shop-42", idempotencyKey: "INV-1002" });
+const report = await cyzora.getDirectChannelReport({ from: "2026-12-01", to: "2026-12-31" });
+const csv = await cyzora.exportDirectChannelReport({ from: "2026-12-01", to: "2026-12-31" });
+```
+
+### Python
+```python
+client.save_direct_channel(                # add it, or change its number
+    "shop-42", "paybill", "654321",        # your own id for the merchant
+    dest_account="SHOP42", label="Example Shop",
+)
+link = client.create_direct_channel_link(  # or let the merchant type it
+    "shop-43", label="Another Shop", return_url="https://app.example.com/done",
+)
+client.create_direct_payment(500, "0712345678", channel="shop-42", idempotency_key="INV-1002")
+report = client.get_direct_channel_report("2026-12-01", "2026-12-31")
+csv = client.export_direct_channel_report("2026-12-01", "2026-12-31")
+```
+
+### PHP
+```php
+$cyzora->saveDirectChannel('shop-42', 'paybill', '654321', [ // add it, or change its number
+    'destAccount' => 'SHOP42', 'label' => 'Example Shop',
+]);
+$link = $cyzora->createDirectChannelLink('shop-43', [        // or let the merchant type it
+    'label' => 'Another Shop', 'returnUrl' => 'https://app.example.com/done',
+]);
+$cyzora->createDirectPayment(500, '0712345678', ['channel' => 'shop-42', 'idempotencyKey' => 'INV-1002']);
+$report = $cyzora->getDirectChannelReport(['from' => '2026-12-01', 'to' => '2026-12-31']);
+$csv = $cyzora->exportDirectChannelReport(['from' => '2026-12-01', 'to' => '2026-12-31']);
+```
+
+### Go
+```go
+saved, err := client.SaveDirectChannel(ctx, cyzora.DirectChannelParams{ // add it, or change its number
+    Name: "shop-42", Label: "Example Shop",
+    DestType: "paybill", DestNumber: "654321", DestAccount: "SHOP42",
+})
+link, err := client.CreateDirectChannelLink(ctx, cyzora.DirectChannelLinkParams{ // or let the merchant type it
+    Channel: "shop-43", Label: "Another Shop", ReturnURL: "https://app.example.com/done",
+})
+paid, err := client.CreateDirectPayment(ctx, cyzora.DirectPaymentParams{
+    AmountKes: 500, Phone: "0712345678", Channel: "shop-42", IdempotencyKey: "INV-1002",
+})
+days := cyzora.DirectChannelReportParams{From: "2026-12-01", To: "2026-12-31"}
+report, err := client.GetDirectChannelReport(ctx, days)
+csv, err := client.ExportDirectChannelReport(ctx, days)
+```
+
+---
+
+## 8. Using a brand-new endpoint before the SDK wraps it
 
 ```ts
 const result = await cyzora.request("GET", "/new-feature");

@@ -568,10 +568,181 @@ func (c *Client) ListDirectPayments(ctx context.Context, p ListDirectPaymentsPar
 	return out, err
 }
 
-// ListDirectChannels lists the Tills and Paybills you can be paid on ({"channels": [...]}).
-func (c *Client) ListDirectChannels(ctx context.Context) (map[string]interface{}, error) {
+// ListDirectChannelsParams filters ListDirectChannels. Query searches the name,
+// label, number or account. Limit is 1 to 200; 0 uses the rail default of 100.
+type ListDirectChannelsParams struct {
+	Query  string
+	Limit  int
+	Offset int
+}
+
+// ListDirectChannels lists the Tills and Paybills you can be paid on, "main"
+// first ({"channels": [...], "total": n}). Pass at most one ListDirectChannelsParams.
+func (c *Client) ListDirectChannels(ctx context.Context, p ...ListDirectChannelsParams) (map[string]interface{}, error) {
+	var query map[string]string
+	if len(p) > 0 {
+		query = pageQuery(p[0].Limit, p[0].Offset)
+		query["q"] = p[0].Query
+	}
 	out := map[string]interface{}{}
-	err := c.do(ctx, http.MethodGet, "/direct/channels", nil, "", nil, &out, true)
+	err := c.do(ctx, http.MethodGet, "/direct/channels", nil, "", query, &out, true)
+	return out, err
+}
+
+func pageQuery(limit, offset int) map[string]string {
+	q := map[string]string{}
+	if limit > 0 {
+		q["limit"] = fmt.Sprint(limit)
+	}
+	if offset > 0 {
+		q["offset"] = fmt.Sprint(offset)
+	}
+	return q
+}
+
+// DirectChannelParams is a Till or Paybill to save as a channel.
+type DirectChannelParams struct {
+	Name        string // 1 to 64 small letters, digits, dashes or underscores; not "main"
+	Label       string // the shown name, up to 80 characters; "" on a change keeps the old one
+	DestType    string // till | paybill
+	DestNumber  string
+	DestAccount string // required for a paybill (up to 12 characters), refused for a till
+}
+
+func (p DirectChannelParams) body() (map[string]interface{}, error) {
+	if p.DestType != "till" && p.DestType != "paybill" {
+		return nil, &Error{Message: "DestType must be till or paybill"}
+	}
+	if p.DestNumber == "" {
+		return nil, &Error{Message: "DestNumber is required"}
+	}
+	if p.DestType == "paybill" && p.DestAccount == "" {
+		return nil, &Error{Message: "DestAccount is required for a paybill"}
+	}
+	body := map[string]interface{}{"dest_type": p.DestType, "dest_number": p.DestNumber}
+	if p.DestAccount != "" {
+		body["dest_account"] = p.DestAccount
+	}
+	if p.Label != "" {
+		body["label"] = p.Label
+	}
+	return body, nil
+}
+
+// directChannelPath refuses an empty name, which would reach a different endpoint.
+func directChannelPath(name string) (string, error) {
+	if name == "" {
+		return "", &Error{Message: "the channel name is required"}
+	}
+	return "/direct/channels/" + url.PathEscape(name), nil
+}
+
+// GetDirectChannel fetches one channel by name.
+func (c *Client) GetDirectChannel(ctx context.Context, name string) (map[string]interface{}, error) {
+	path, err := directChannelPath(name)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]interface{}{}
+	err = c.do(ctx, http.MethodGet, path, nil, "", nil, &out, true)
+	return out, err
+}
+
+// CreateDirectChannel adds a channel; a taken name fails with channel_exists. The
+// owner must first turn on "Let my system manage channels" in the dashboard (else
+// api_channels_off). Read "status" in the answer: only an "approved" channel can be paid.
+func (c *Client) CreateDirectChannel(ctx context.Context, p DirectChannelParams) (map[string]interface{}, error) {
+	if p.Name == "" {
+		return nil, &Error{Message: "the channel name is required"}
+	}
+	body, err := p.body()
+	if err != nil {
+		return nil, err
+	}
+	body["name"] = p.Name
+	out := map[string]interface{}{}
+	err = c.do(ctx, http.MethodPost, "/direct/channels", body, "", nil, &out, true)
+	return out, err
+}
+
+// SaveDirectChannel adds the channel, or changes where it is paid if the name exists. Safe to repeat.
+func (c *Client) SaveDirectChannel(ctx context.Context, p DirectChannelParams) (map[string]interface{}, error) {
+	path, err := directChannelPath(p.Name)
+	if err != nil {
+		return nil, err
+	}
+	body, err := p.body()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]interface{}{}
+	err = c.do(ctx, http.MethodPut, path, body, "", nil, &out, true)
+	return out, err
+}
+
+// DeleteDirectChannel removes a channel. Its past payments stay in the list and the report.
+func (c *Client) DeleteDirectChannel(ctx context.Context, name string) error {
+	path, err := directChannelPath(name)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodDelete, path, nil, "", nil, nil, true)
+}
+
+// DirectChannelLinkParams describes a one-time setup page. ReturnURL is a full
+// https address where the merchant goes afterwards.
+type DirectChannelLinkParams struct {
+	Channel   string
+	Label     string
+	ReturnURL string
+}
+
+// CreateDirectChannelLink makes a page where your merchant enters their own Till or
+// Paybill. It works once, for 24 hours ({"channel", "url", "expires_at"}).
+func (c *Client) CreateDirectChannelLink(ctx context.Context, p DirectChannelLinkParams) (map[string]interface{}, error) {
+	if p.Channel == "" {
+		return nil, &Error{Message: "Channel is required"}
+	}
+	body := map[string]interface{}{"channel": p.Channel}
+	if p.Label != "" {
+		body["label"] = p.Label
+	}
+	if p.ReturnURL != "" {
+		body["return_url"] = p.ReturnURL
+	}
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodPost, "/direct/channel-links", body, "", nil, &out, true)
+	return out, err
+}
+
+// DirectChannelReportParams filters the channel report. From and To are days such as
+// 2026-12-01 (Kenya time), both included, at most 366 days apart; empty means the 30
+// days ending today. Limit is 1 to 200; 0 uses the rail default of 50.
+type DirectChannelReportParams struct {
+	From   string
+	To     string
+	Query  string
+	Limit  int
+	Offset int
+}
+
+// GetDirectChannelReport returns what each channel received, in cents, largest first
+// ({"received", "paid", "total", "rows", ...}).
+func (c *Client) GetDirectChannelReport(ctx context.Context, p DirectChannelReportParams) (map[string]interface{}, error) {
+	query := pageQuery(p.Limit, p.Offset)
+	query["from"], query["to"], query["q"] = p.From, p.To, p.Query
+	out := map[string]interface{}{}
+	err := c.do(ctx, http.MethodGet, "/direct/reports/channels", nil, "", query, &out, true)
+	return out, err
+}
+
+// ExportDirectChannelReport returns the same report as CSV text, every row (Limit and
+// Offset are ignored). Amounts in the CSV are shillings, not cents. The text starts
+// with a byte order mark so Excel reads it as UTF-8.
+func (c *Client) ExportDirectChannelReport(ctx context.Context, p DirectChannelReportParams) (string, error) {
+	out := ""
+	query := map[string]string{"from": p.From, "to": p.To, "q": p.Query, "format": "csv"}
+	err := c.do(ctx, http.MethodGet, "/direct/reports/channels", nil, "", query, &out, true)
 	return out, err
 }
 

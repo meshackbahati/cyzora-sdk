@@ -158,6 +158,41 @@ class Client
         return (int)$cents;
     }
 
+    /** Path of one direct channel; an empty name would reach a different endpoint. */
+    private static function directChannelPath(string $name): string
+    {
+        if ($name === '') {
+            throw new CyzoraException('name is required.');
+        }
+        return '/direct/channels/' . rawurlencode($name);
+    }
+
+    /**
+     * @param array<string,mixed> $options
+     * @return array<string,mixed>
+     */
+    private static function directChannelBody(string $destType, string $destNumber, array $options): array
+    {
+        if ($destType !== 'till' && $destType !== 'paybill') {
+            throw new CyzoraException('destType must be till or paybill.');
+        }
+        if ($destNumber === '') {
+            throw new CyzoraException('destNumber is required.');
+        }
+        $account = (string)($options['destAccount'] ?? '');
+        if ($destType === 'paybill' && $account === '') {
+            throw new CyzoraException('destAccount is required for a paybill.');
+        }
+        $body = ['dest_type' => $destType, 'dest_number' => $destNumber];
+        if ($account !== '') {
+            $body['dest_account'] = $account;
+        }
+        if (!empty($options['label'])) {
+            $body['label'] = $options['label'];
+        }
+        return $body;
+    }
+
     /** Exact cents for wallet moves: whole cents, greater than zero. */
     private static function moveCents($amountKes, ?int $amountCents = null): int
     {
@@ -419,12 +454,118 @@ class Client
     }
 
     /**
-     * The Tills and Paybills you can be paid on: ['channels' => [...]].
+     * The Tills and Paybills you can be paid on, "main" first: ['channels' => [...], 'total' => n].
+     * q searches the name, label, number or account; limit is 1 to 200 (default 100).
+     *
+     * @param array{q?:string, limit?:int, offset?:int} $filters
      * @return array<string,mixed>
      */
-    public function listDirectChannels(): array
+    public function listDirectChannels(array $filters = []): array
     {
-        return $this->request('/direct/channels');
+        return $this->request('/direct/channels', 'GET', null, null, [
+            'q' => $filters['q'] ?? null,
+            'limit' => $filters['limit'] ?? null,
+            'offset' => $filters['offset'] ?? null,
+        ]);
+    }
+
+    /** @return array<string,mixed> */
+    public function getDirectChannel(string $name): array
+    {
+        return $this->request(self::directChannelPath($name));
+    }
+
+    /**
+     * Add a channel; a taken name fails with channel_exists. The owner must first turn on
+     * "Let my system manage channels" in the dashboard (else api_channels_off). $name is 1 to
+     * 64 small letters, digits, dashes or underscores, not "main". $destType is till or
+     * paybill; a paybill needs destAccount. Read 'status' in the answer: only an 'approved'
+     * channel can be paid.
+     *
+     * @param array{destAccount?:string, label?:string} $options
+     * @return array<string,mixed>
+     */
+    public function createDirectChannel(string $name, string $destType, string $destNumber, array $options = []): array
+    {
+        if ($name === '') {
+            throw new CyzoraException('name is required.');
+        }
+        return $this->request('/direct/channels', 'POST', ['name' => $name] + self::directChannelBody($destType, $destNumber, $options));
+    }
+
+    /**
+     * Add the channel, or change where it is paid if the name exists. Safe to repeat.
+     * Left out on a change, the old label stays.
+     *
+     * @param array{destAccount?:string, label?:string} $options
+     * @return array<string,mixed>
+     */
+    public function saveDirectChannel(string $name, string $destType, string $destNumber, array $options = []): array
+    {
+        return $this->request(self::directChannelPath($name), 'PUT', self::directChannelBody($destType, $destNumber, $options));
+    }
+
+    /** Remove a channel. Its past payments stay in the list and the report. */
+    public function deleteDirectChannel(string $name): void
+    {
+        $this->request(self::directChannelPath($name), 'DELETE');
+    }
+
+    /**
+     * A page where your merchant enters their own Till or Paybill. It works once, for 24
+     * hours: ['channel', 'url', 'expires_at']. returnUrl is a full https address.
+     *
+     * @param array{label?:string, returnUrl?:string} $options
+     * @return array<string,mixed>
+     */
+    public function createDirectChannelLink(string $channel, array $options = []): array
+    {
+        if ($channel === '') {
+            throw new CyzoraException('channel is required.');
+        }
+        $body = ['channel' => $channel];
+        if (!empty($options['label'])) {
+            $body['label'] = $options['label'];
+        }
+        if (!empty($options['returnUrl'])) {
+            $body['return_url'] = $options['returnUrl'];
+        }
+        return $this->request('/direct/channel-links', 'POST', $body);
+    }
+
+    /**
+     * What each channel received, in cents, largest first: ['received', 'paid', 'total',
+     * 'rows', ...]. from and to are days such as 2026-12-01, both included, at most 366 days
+     * apart (default: 30 days ending today). limit is 1 to 200 (default 50).
+     *
+     * @param array{from?:string, to?:string, q?:string, limit?:int, offset?:int} $filters
+     * @return array<string,mixed>
+     */
+    public function getDirectChannelReport(array $filters = []): array
+    {
+        return $this->request('/direct/reports/channels', 'GET', null, null, [
+            'from' => $filters['from'] ?? null,
+            'to' => $filters['to'] ?? null,
+            'q' => $filters['q'] ?? null,
+            'limit' => $filters['limit'] ?? null,
+            'offset' => $filters['offset'] ?? null,
+        ]);
+    }
+
+    /**
+     * The same report as CSV text, every row. Amounts in the CSV are shillings, not cents.
+     * The text starts with a byte order mark so Excel reads it as UTF-8.
+     *
+     * @param array{from?:string, to?:string, q?:string} $filters
+     */
+    public function exportDirectChannelReport(array $filters = []): string
+    {
+        return (string)$this->request('/direct/reports/channels', 'GET', null, null, [
+            'from' => $filters['from'] ?? null,
+            'to' => $filters['to'] ?? null,
+            'q' => $filters['q'] ?? null,
+            'format' => 'csv',
+        ], true, true);
     }
 
     /**

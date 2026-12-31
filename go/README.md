@@ -150,8 +150,9 @@ totals, err := client.GetDirectInsights(ctx, 30)
 
 The customer gets an M-Pesa prompt and the money goes straight to your own Till or
 Paybill, never into the Cyzora wallet. Each Till or Paybill is a *channel*. You add
-channels and buy credits in the dashboard; `ListDirectChannels` lists the names you
-can use. A payment only works on a channel whose status is `approved`.
+your own in the dashboard, and your system can add more (see below). Credits are bought in
+the dashboard. `ListDirectChannels` lists the names you can use. A payment only works on a
+channel whose status is `approved`.
 
 - **Amounts are whole shillings.** Fractions are refused, not rounded.
 - **Live keys only.** There is no sandbox, so a test key gets `test_key_not_allowed`.
@@ -167,6 +168,42 @@ can use. A payment only works on a channel whose status is `approved`.
 
 Webhook events are `direct_payment.succeeded` and `direct_payment.failed`. The body is the
 payment itself plus `event`. All codes: https://docs.cyzora.co.ke/#direct-payment-errors.
+
+### Channels for your own merchants
+
+If your app serves many merchants, save each one's Till or Paybill as a channel, prompt
+customers into it, and read what each channel received.
+
+```go
+saved, err := client.SaveDirectChannel(ctx, cyzora.DirectChannelParams{ // add it, or change its number
+    Name: "shop-42", Label: "Example Shop",
+    DestType: "paybill", DestNumber: "654321", DestAccount: "SHOP42",
+})
+link, err := client.CreateDirectChannelLink(ctx, cyzora.DirectChannelLinkParams{ // or let the merchant type it
+    Channel: "shop-43", Label: "Another Shop", ReturnURL: "https://app.example.com/done",
+})
+paid, err := client.CreateDirectPayment(ctx, cyzora.DirectPaymentParams{
+    AmountKes: 500, Phone: "0712345678", Channel: "shop-42", IdempotencyKey: "INV-1002",
+})
+days := cyzora.DirectChannelReportParams{From: "2026-12-01", To: "2026-12-31"}
+report, err := client.GetDirectChannelReport(ctx, days)
+csv, err := client.ExportDirectChannelReport(ctx, days)
+```
+
+- **Turn it on first.** The owner turns on "Let my system manage channels" on the Direct
+  payments page. Until then every change answers 403 `api_channels_off`.
+- **Read `status`.** By default a new or changed number is `approved` at once. Cyzora staff
+  can turn approval back on; then it is `pending` and cannot be paid yet.
+- `CreateDirectChannel` only adds, and answers `channel_exists` if the name is taken.
+  `SaveDirectChannel` adds or changes. There is no limit on the number of channels.
+- The name is 1 to 64 small letters, digits, dashes or underscores. `main` is your own
+  number, and only the owner can change it, in the dashboard.
+- **Setup links** work once, for 24 hours, and the return address must be https.
+- **Money.** The full amount goes to the channel's number. The business that owns the key
+  pays the credits.
+- **The report** is in cents; its CSV is in shillings. If a channel's number changes, the old
+  number keeps its own row.
+- **Keep the key on your server.** With this turned on, it can change where money goes.
 
 ## Payouts
 
@@ -404,6 +441,13 @@ mode and refuse test keys.
 | `GetDirectPayment` | `GET /direct/payments/:id` (id or reference) |
 | `ListDirectPayments` | `GET /direct/payments` |
 | `ListDirectChannels` | `GET /direct/channels` |
+| `CreateDirectChannel` | `POST /direct/channels` |
+| `SaveDirectChannel` | `PUT /direct/channels/:name` |
+| `GetDirectChannel` | `GET /direct/channels/:name` |
+| `DeleteDirectChannel` | `DELETE /direct/channels/:name` |
+| `CreateDirectChannelLink` | `POST /direct/channel-links` |
+| `GetDirectChannelReport` | `GET /direct/reports/channels` |
+| `ExportDirectChannelReport` | `GET /direct/reports/channels?format=csv` |
 | `GetDirectState` | `GET /direct` |
 | `GetDirectInsights` | `GET /direct/insights` |
 | `CreatePayout` | `POST /payouts` |

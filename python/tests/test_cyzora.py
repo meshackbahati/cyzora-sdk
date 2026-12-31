@@ -256,6 +256,45 @@ class DirectPaymentTest(unittest.TestCase):
         self.assertEqual(self.call(c.get_direct_insights, 7).full_url, self.base + "/insights?days=7")
         self.assertEqual(self.call(c.get_direct_insights).full_url, self.base + "/insights")
 
+    def test_channels(self):
+        c = self.client
+
+        def sent(req):
+            return req.get_method(), req.full_url.replace(self.base, ""), json.loads(req.data) if req.data else None
+
+        self.assertEqual(sent(self.call(c.create_direct_channel, "shop-9", "paybill", "654321", dest_account="SHOP9", label="Example Shop")),
+                         ("POST", "/channels", {"name": "shop-9", "dest_type": "paybill", "dest_number": "654321",
+                                                "dest_account": "SHOP9", "label": "Example Shop"}))
+        self.assertEqual(sent(self.call(c.save_direct_channel, "shop/9", "till", "123456")),
+                         ("PUT", "/channels/shop%2F9", {"dest_type": "till", "dest_number": "123456"}))
+        self.assertEqual(sent(self.call(c.get_direct_channel, "shop-9")), ("GET", "/channels/shop-9", None))
+        self.assertEqual(sent(self.call(c.list_direct_channels, q="shop", limit=20, offset=40)),
+                         ("GET", "/channels?q=shop&limit=20&offset=40", None))
+        self.assertEqual(sent(self.call(c.create_direct_channel_link, "shop-9", label="Example Shop", return_url="https://app.example.com/done")),
+                         ("POST", "/channel-links", {"channel": "shop-9", "label": "Example Shop", "return_url": "https://app.example.com/done"}))
+        with patch("urllib.request.urlopen", return_value=FakeResponse("", 204)) as call:
+            self.assertIsNone(c.delete_direct_channel("shop-9"))
+        self.assertEqual(sent(call.call_args.args[0]), ("DELETE", "/channels/shop-9", None))
+
+    def test_channels_refuse_missing_details_before_sending(self):
+        c = self.client
+        with patch("urllib.request.urlopen") as call:
+            for fn, args in ((c.get_direct_channel, ("",)), (c.delete_direct_channel, ("",)), (c.create_direct_channel_link, ("",)),
+                             (c.create_direct_channel, ("", "till", "123456")), (c.save_direct_channel, ("", "till", "123456")),
+                             (c.save_direct_channel, ("a", "bank", "123456")), (c.save_direct_channel, ("a", "till", "")),
+                             (c.save_direct_channel, ("a", "paybill", "654321"))):
+                with self.assertRaises(CyzoraError):
+                    fn(*args)
+        call.assert_not_called()
+
+    def test_channel_report(self):
+        c = self.client
+        self.assertEqual(self.call(c.get_direct_channel_report, "2026-12-01", "2026-12-31", q="shop", limit=10, offset=10).full_url,
+                         self.base + "/reports/channels?from=2026-12-01&to=2026-12-31&q=shop&limit=10&offset=10")
+        with patch("urllib.request.urlopen", return_value=FakeResponse("Channel,Name\n")) as call:
+            self.assertEqual(c.export_direct_channel_report(from_date="2026-12-01"), "Channel,Name\n")
+        self.assertEqual(call.call_args.args[0].full_url, self.base + "/reports/channels?from=2026-12-01&format=csv")
+
     def test_webhook_names(self):
         self.assertEqual(WEBHOOK_EVENTS["direct_payment_succeeded"], "direct_payment.succeeded")
         self.assertEqual(WEBHOOK_EVENTS["direct_payment_failed"], "direct_payment.failed")

@@ -373,3 +373,59 @@ func TestDirectPaymentReads(t *testing.T) {
 	_, err = c.GetDirectInsights(ctx, 0)
 	check("/direct/insights", err)
 }
+
+func TestDirectChannels(t *testing.T) {
+	rec, c, done := newRecorder(t, `{"name":"shop-9","status":"pending"}`)
+	defer done()
+	ctx := context.Background()
+	check := func(method, uri string, body map[string]interface{}, err error) {
+		t.Helper()
+		if err != nil || rec.method != method || rec.uri != uri || fmt.Sprint(rec.body) != fmt.Sprint(body) {
+			t.Errorf("%s %s %v err=%v", rec.method, rec.uri, rec.body, err)
+		}
+	}
+	out, err := c.CreateDirectChannel(ctx, DirectChannelParams{Name: "shop-9", Label: "Example Shop", DestType: "paybill", DestNumber: "654321", DestAccount: "SHOP9"})
+	check("POST", "/direct/channels", map[string]interface{}{"name": "shop-9", "label": "Example Shop", "dest_type": "paybill", "dest_number": "654321", "dest_account": "SHOP9"}, err)
+	if out["status"] != "pending" {
+		t.Errorf("out = %v", out)
+	}
+	_, err = c.SaveDirectChannel(ctx, DirectChannelParams{Name: "shop/9", DestType: "till", DestNumber: "123456"})
+	check("PUT", "/direct/channels/shop%2F9", map[string]interface{}{"dest_type": "till", "dest_number": "123456"}, err)
+	_, err = c.GetDirectChannel(ctx, "shop-9")
+	check("GET", "/direct/channels/shop-9", nil, err)
+	err = c.DeleteDirectChannel(ctx, "shop-9")
+	check("DELETE", "/direct/channels/shop-9", nil, err)
+	_, err = c.ListDirectChannels(ctx, ListDirectChannelsParams{Query: "shop", Limit: 20, Offset: 40})
+	check("GET", "/direct/channels?limit=20&offset=40&q=shop", nil, err)
+	_, err = c.CreateDirectChannelLink(ctx, DirectChannelLinkParams{Channel: "shop-9", Label: "Example Shop", ReturnURL: "https://app.example.com/done"})
+	check("POST", "/direct/channel-links", map[string]interface{}{"channel": "shop-9", "label": "Example Shop", "return_url": "https://app.example.com/done"}, err)
+	_, err = c.GetDirectChannelReport(ctx, DirectChannelReportParams{From: "2026-12-01", To: "2026-12-31", Query: "shop", Limit: 10, Offset: 10})
+	check("GET", "/direct/reports/channels?from=2026-12-01&limit=10&offset=10&q=shop&to=2026-12-31", nil, err)
+
+	rec.uri = ""
+	for _, p := range []DirectChannelParams{
+		{DestType: "till", DestNumber: "123456"}, {Name: "a", DestType: "bank", DestNumber: "123456"},
+		{Name: "a", DestType: "till"}, {Name: "a", DestType: "paybill", DestNumber: "654321"},
+	} {
+		if _, err := c.CreateDirectChannel(ctx, p); err == nil {
+			t.Errorf("create %+v should be refused", p)
+		}
+		if _, err := c.SaveDirectChannel(ctx, p); err == nil {
+			t.Errorf("save %+v should be refused", p)
+		}
+	}
+	_, getErr := c.GetDirectChannel(ctx, "")
+	_, linkErr := c.CreateDirectChannelLink(ctx, DirectChannelLinkParams{})
+	if getErr == nil || linkErr == nil || c.DeleteDirectChannel(ctx, "") == nil || rec.uri != "" {
+		t.Error("an empty channel name should be refused before sending")
+	}
+}
+
+func TestDirectChannelReportCSV(t *testing.T) {
+	rec, c, done := newRecorder(t, "Channel,Name\n")
+	defer done()
+	csv, err := c.ExportDirectChannelReport(context.Background(), DirectChannelReportParams{From: "2026-12-01", Limit: 5})
+	if err != nil || csv != "Channel,Name\n" || rec.uri != "/direct/reports/channels?format=csv&from=2026-12-01" {
+		t.Errorf("csv=%q uri=%s err=%v", csv, rec.uri, err)
+	}
+}

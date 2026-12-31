@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0 (unreleased)
+
+- Direct payments for apps with many merchants: your system can save each merchant's Till or
+  Paybill as a channel. `createDirectChannel`, `saveDirectChannel` (add or change),
+  `getDirectChannel` and `deleteDirectChannel` in all four clients. The owner first turns on
+  "Let my system manage channels" in the dashboard, otherwise changes answer 403
+  `api_channels_off`.
+- `createDirectChannelLink`: a page where a merchant enters their own number. It works once,
+  for 24 hours.
+- `getDirectChannelReport` and `exportDirectChannelReport` (CSV): what each channel received.
+- `listDirectChannels` takes an optional search, limit and offset, and the answer has `total`.
+- The README said channels are added only in the dashboard. That is corrected.
+- Nothing existing changed: this release only adds.
+
 ## 1.4.0 (2026-12-30)
 
 - Added direct payments in all four clients: an M-Pesa prompt that pays your own approved

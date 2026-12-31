@@ -198,3 +198,53 @@ test('a refused direct prompt is retried with its key and comes back failed', as
   await assert.rejects(() => make().createDirectPayment({ amountKes: 100, phone: '0712345678' }), (e) => e.code === 'provider_refused');
   assert.equal(seen.length, 1);
 });
+
+test('direct channels: add, change, read, remove and link', async () => {
+  const capture = {};
+  const base = 'https://api.cyzora.co.ke/api/v1/direct';
+  const client = clientWith('{"name":"shop-9","status":"pending"}', capture);
+  const sent = () => [capture.init.method, capture.url.replace(base, ''), capture.init.body && JSON.parse(capture.init.body)];
+
+  const c = await client.createDirectChannel({ name: 'shop-9', label: 'Example Shop', destType: 'paybill', destNumber: '654321', destAccount: 'SHOP9' });
+  assert.equal(c.status, 'pending');
+  assert.deepEqual(sent(), ['POST', '/channels', { name: 'shop-9', dest_type: 'paybill', dest_number: '654321', dest_account: 'SHOP9', label: 'Example Shop' }]);
+  await client.saveDirectChannel({ name: 'shop/9', destType: 'till', destNumber: '123456' });
+  assert.deepEqual(sent(), ['PUT', '/channels/shop%2F9', { dest_type: 'till', dest_number: '123456' }]);
+  await client.getDirectChannel('shop-9');
+  assert.deepEqual(sent(), ['GET', '/channels/shop-9', undefined]);
+  await client.listDirectChannels({ q: 'shop', limit: 20, offset: 40 });
+  assert.equal(capture.url, `${base}/channels?q=shop&limit=20&offset=40`);
+  await client.createDirectChannelLink({ channel: 'shop-9', label: 'Example Shop', returnUrl: 'https://app.example.com/done' });
+  assert.deepEqual(sent(), ['POST', '/channel-links', { channel: 'shop-9', label: 'Example Shop', return_url: 'https://app.example.com/done' }]);
+
+  const gone = clientWith('', capture); // the API answers 204 with no body
+  assert.equal(await gone.deleteDirectChannel('shop-9'), undefined);
+  assert.deepEqual(sent(), ['DELETE', '/channels/shop-9', undefined]);
+});
+
+test('direct channels refuse missing details before sending', async () => {
+  const capture = {};
+  const client = clientWith('{}', capture);
+  const bad = [
+    () => client.getDirectChannel(''),
+    () => client.deleteDirectChannel(''),
+    () => client.createDirectChannelLink({}),
+    () => client.createDirectChannel({ destType: 'till', destNumber: '123456' }),
+    () => client.saveDirectChannel({ destType: 'till', destNumber: '123456' }),
+    () => client.saveDirectChannel({ name: 'a', destType: 'bank', destNumber: '123456' }),
+    () => client.saveDirectChannel({ name: 'a', destType: 'till' }),
+    () => client.saveDirectChannel({ name: 'a', destType: 'paybill', destNumber: '654321' }),
+  ];
+  for (const f of bad) await assert.rejects(f, CyzoraError);
+  assert.equal(capture.url, undefined);
+});
+
+test('direct channel report as JSON and CSV', async () => {
+  const capture = {};
+  const base = 'https://api.cyzora.co.ke/api/v1/direct/reports/channels';
+  await clientWith('{"rows":[]}', capture).getDirectChannelReport({ from: '2026-12-01', to: '2026-12-31', q: 'shop', limit: 10, offset: 10 });
+  assert.equal(capture.url, `${base}?from=2026-12-01&to=2026-12-31&q=shop&limit=10&offset=10`);
+  const csv = await clientWith('Channel,Name\n', capture).exportDirectChannelReport({ from: '2026-12-01' });
+  assert.equal(csv, 'Channel,Name\n');
+  assert.equal(capture.url, `${base}?from=2026-12-01&format=csv`);
+});

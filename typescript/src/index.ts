@@ -77,6 +77,45 @@ export interface ListDirectPaymentsParams {
   limit?: number;
 }
 
+export interface ListDirectChannelsParams {
+  /** Search by name, label, number or account. */
+  q?: string;
+  /** 1 to 200, default 100. */
+  limit?: number;
+  offset?: number;
+}
+
+export interface DirectChannelParams {
+  /** 1 to 64 small letters, digits, dashes or underscores, such as your own merchant id. Not "main". */
+  name: string;
+  /** The shown name, such as the shop, up to 80 characters. Left out on a change, the old one stays. */
+  label?: string;
+  destType: 'till' | 'paybill';
+  destNumber: string;
+  /** Required for a paybill (up to 12 characters), refused for a till. */
+  destAccount?: string;
+}
+
+export interface DirectChannelLinkParams {
+  /** The channel the merchant's number is saved under; it is added, or changed if it exists. */
+  channel: string;
+  label?: string;
+  /** Where the merchant goes afterwards. A full https address. */
+  returnUrl?: string;
+}
+
+export interface DirectChannelReportParams {
+  /** First day, e.g. 2026-12-01 (Kenya time). Default: 30 days ending today. */
+  from?: string;
+  /** Last day, included. At most 366 days after `from`. */
+  to?: string;
+  /** Search by channel, label, number or account. */
+  q?: string;
+  /** 1 to 200, default 50. The CSV export always holds every row. */
+  limit?: number;
+  offset?: number;
+}
+
 export interface CheckoutParams {
   amountKes: number;
   accountRef?: string;
@@ -198,6 +237,24 @@ function directCents(amountKes: number, amountCents?: number): number {
   }
   if (cents < 100) throw new CyzoraError('Amount must be at least KES 1.');
   return cents;
+}
+
+/** Path of one direct channel; an empty name would reach a different endpoint. */
+function directChannelPath(name: string): string {
+  if (!name) throw new CyzoraError('name is required.');
+  return `/direct/channels/${encodeURIComponent(name)}`;
+}
+
+function directChannelBody(p: Omit<DirectChannelParams, 'name'>): Record<string, unknown> {
+  if (p.destType !== 'till' && p.destType !== 'paybill') throw new CyzoraError('destType must be till or paybill.');
+  if (!p.destNumber) throw new CyzoraError('destNumber is required.');
+  if (p.destType === 'paybill' && !p.destAccount) throw new CyzoraError('destAccount is required for a paybill.');
+  return {
+    dest_type: p.destType,
+    dest_number: String(p.destNumber),
+    ...(p.destAccount ? { dest_account: String(p.destAccount) } : {}),
+    ...(p.label ? { label: p.label } : {}),
+  };
 }
 
 /** Most metadata keys the rail accepts on a charge or checkout session. */
@@ -406,9 +463,63 @@ export class Cyzora {
     });
   }
 
-  /** The Tills and Paybills you can be paid on. Returns `{ channels: [...] }`. */
-  listDirectChannels() {
-    return this._request('/direct/channels');
+  /** The Tills and Paybills you can be paid on, "main" first. Returns `{ channels: [...], total }`. */
+  listDirectChannels(p: ListDirectChannelsParams = {}) {
+    return this._request('/direct/channels', { query: { q: p.q, limit: p.limit, offset: p.offset } });
+  }
+
+  async getDirectChannel(name: string) {
+    return this._request(directChannelPath(name));
+  }
+
+  /**
+   * Add a channel; a taken name fails with `channel_exists`. The owner must first turn on
+   * "Let my system manage channels" in the dashboard (else `api_channels_off`).
+   * Read `status` in the answer: only an `approved` channel can be paid.
+   */
+  async createDirectChannel(p: DirectChannelParams) {
+    if (!p?.name) throw new CyzoraError('name is required.');
+    return this._request('/direct/channels', { method: 'POST', body: { name: p.name, ...directChannelBody(p) } });
+  }
+
+  /** Add the channel, or change where it is paid if the name exists. Safe to repeat. */
+  async saveDirectChannel(p: DirectChannelParams) {
+    return this._request(directChannelPath(p?.name), { method: 'PUT', body: directChannelBody(p) });
+  }
+
+  /** Remove a channel. Its past payments stay in the list and the report. */
+  async deleteDirectChannel(name: string): Promise<void> {
+    await this._request(directChannelPath(name), { method: 'DELETE' });
+  }
+
+  /**
+   * A page where your merchant enters their own Till or Paybill. It works once, for
+   * 24 hours. Returns `{ channel, url, expires_at }`.
+   */
+  async createDirectChannelLink(p: DirectChannelLinkParams) {
+    if (!p?.channel) throw new CyzoraError('channel is required.');
+    return this._request('/direct/channel-links', {
+      method: 'POST',
+      body: {
+        channel: p.channel,
+        ...(p.label ? { label: p.label } : {}),
+        ...(p.returnUrl ? { return_url: p.returnUrl } : {}),
+      },
+    });
+  }
+
+  /** What each channel received, in cents, largest first. Returns `{ from, to, received, paid, total, rows }`. */
+  getDirectChannelReport(p: DirectChannelReportParams = {}) {
+    return this._request('/direct/reports/channels', {
+      query: { from: p.from, to: p.to, q: p.q, limit: p.limit, offset: p.offset },
+    });
+  }
+
+  /** The same report as CSV text, every row. Amounts in the CSV are shillings, not cents. */
+  exportDirectChannelReport(p: Omit<DirectChannelReportParams, 'limit' | 'offset'> = {}) {
+    return this._request<string>('/direct/reports/channels', {
+      query: { from: p.from, to: p.to, q: p.q, format: 'csv' }, raw: true,
+    });
   }
 
   /** Whether direct payments are open, your credits, channels and today's totals. */
