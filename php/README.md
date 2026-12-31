@@ -386,7 +386,7 @@ try {
 The documented status codes are 400 for bad requests, 401 for a missing or invalid
 key, 403 for an unverified business or a withdrawal limit, 404 for unknown
 resources, 409 for conflicts, 410 for expired links, 422 for unverified channels, and
-429 for the per-key rate limit of 100 requests per minute.
+429 for the per-key rate limit of 100 requests per minute (900 on Direct payments).
 
 `$e->errorCode` holds the API's stable error code, such as `insufficient_balance`. Branch on it
 rather than on the message. All codes: https://docs.cyzora.co.ke/#errors.

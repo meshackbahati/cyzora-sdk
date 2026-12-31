@@ -372,7 +372,7 @@ TypeScript and Python, `$e->errorCode` in PHP, `err.Code()` in Go), not on the m
 The full list is at https://docs.cyzora.co.ke/#errors. Relevant status codes are 400 (bad
 request), 401 (bad key), 403 (unverified business, withdrawal limit or suspended
 account), 404, 409 (conflict or a pending request with the same idempotency key), 410
-(expired link), 422 (unverified channel) and 429 (rate limit, 100 requests per minute).
+(expired link), 422 (unverified channel) and 429 (rate limit, 100 requests per minute per key, 900 on Direct payments).
 
 ## Rules of the rail
 
